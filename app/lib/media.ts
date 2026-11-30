@@ -16,6 +16,16 @@ const IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|heic|heif)(\?|$)/i
 export const isVideoUrl = (u: string) => VIDEO_EXT.test(u)
 export const isImageUrl = (u: string) => IMAGE_EXT.test(u)
 
+// 🔗 링크 (Google Drive 등) — 큰 동영상은 드라이브에 올리고 링크만 저장
+export const isStorageUrl = (u: string) => u.includes(`/object/public/${MEDIA_BUCKET}/`)
+export const isDriveUrl = (u: string) => /(^https?:\/\/)?(drive|docs)\.google\.com\//i.test(u)
+// 드라이브 파일 링크 → 포털 안에서 재생/미리보기 주소 (/preview)
+export const drivePreviewUrl = (u: string) => {
+  const m = u.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || u.match(/[?&]id=([a-zA-Z0-9_-]+)/)
+  return m ? `https://drive.google.com/file/d/${m[1]}/preview` : null
+}
+export const isValidLink = (u: string) => /^https?:\/\/[^\s]+\.[^\s]+/i.test(u.trim())
+
 // 공개 URL → 저장소 경로
 export const storagePathFromUrl = (u: string) => {
   const m = u.split(`/object/public/${MEDIA_BUCKET}/`)[1]
@@ -39,17 +49,17 @@ async function compressImage(file: File): Promise<Blob> {
   }
 }
 
-export type UploadResult = { urls: string[]; skipped: string[]; savedMB: number }
+export type UploadResult = { urls: string[]; skipped: string[]; tooBig: string[]; savedMB: number }
 
 export async function uploadCaseMedia(files: File[]): Promise<UploadResult> {
-  const urls: string[] = [], skipped: string[] = []
+  const urls: string[] = [], skipped: string[] = [], tooBig: string[] = []
   let before = 0, after = 0
   for (const f of files) {
     const isVideo = f.type.startsWith('video/') || VIDEO_EXT.test(f.name)
     const isImage = f.type.startsWith('image/') || IMAGE_EXT.test(f.name)
     const mb = f.size / 1048576
-    if (isVideo && mb > MAX_VIDEO_MB) { skipped.push(`${f.name} (${mb.toFixed(0)}MB > ${MAX_VIDEO_MB}MB)`); continue }
-    if (isImage && mb > MAX_IMAGE_MB) { skipped.push(`${f.name} (${mb.toFixed(0)}MB)`); continue }
+    if (isVideo && mb > MAX_VIDEO_MB) { tooBig.push(`${f.name} (${mb.toFixed(0)}MB)`); continue }
+    if (isImage && mb > MAX_IMAGE_MB) { tooBig.push(`${f.name} (${mb.toFixed(0)}MB)`); continue }
     if (!isVideo && !isImage) { skipped.push(`${f.name}`); continue }
 
     let body: Blob = f
@@ -65,5 +75,5 @@ export async function uploadCaseMedia(files: File[]): Promise<UploadResult> {
     const { data } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(path)
     if (data.publicUrl) urls.push(data.publicUrl)
   }
-  return { urls, skipped, savedMB: Math.max(0, (before - after) / 1048576) }
+  return { urls, skipped, tooBig, savedMB: Math.max(0, (before - after) / 1048576) }
 }

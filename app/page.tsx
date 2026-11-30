@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { supabase } from './lib/supabase'
 import * as XLSX from 'xlsx'
 import { fetchAll, chunk } from './lib/fetchAll'
-import { uploadCaseMedia, isVideoUrl, storagePathFromUrl, MEDIA_BUCKET, MAX_VIDEO_MB } from './lib/media'
+import { uploadCaseMedia, isVideoUrl, storagePathFromUrl, MEDIA_BUCKET, MAX_VIDEO_MB, MAX_IMAGE_MB, isStorageUrl, isDriveUrl, drivePreviewUrl, isValidLink } from './lib/media'
 import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
@@ -309,7 +309,8 @@ export default function Dashboard() {
   const [editMode, setEditMode] = useState(false)
   const [ef, setEf] = useState<any>({})
   const [efOrig, setEfOrig] = useState<any>({})
-  const [mediaBusy, setMediaBusy] = useState(false)   // 수정 전 값 (변경 여부 비교용)
+  const [mediaBusy, setMediaBusy] = useState(false)
+  const [newMediaLinks, setNewMediaLinks] = useState('')   // 신규 접수: 동영상/파일 링크 (한 줄에 하나)   // 수정 전 값 (변경 여부 비교용)
   // 📎 고객불만 / MR 문서 + 연계
   const [linkedDocs, setLinkedDocs] = useState<LinkedDoc[]>([])
   const [linkCounts, setLinkCounts] = useState<Record<string, number>>({})
@@ -613,9 +614,12 @@ const handleLogin = async (e: React.FormEvent) => {
 
     setUploadingFiles(true)
     const up = await uploadCaseMedia(attachedFiles)
-    const uploadedUrls = up.urls
+    const badLinks = parseLinks(newMediaLinks).filter(u => !isValidLink(u))
+    const uploadedUrls = [...up.urls, ...parseLinks(newMediaLinks).filter(isValidLink)]
     setUploadingFiles(false)
+    if (up.tooBig.length) alert(tooBigMessage(up.tooBig))
     if (up.skipped.length) alert(`${t("올리지 못한 파일")}:\n${up.skipped.join('\n')}`)
+    if (badLinks.length) alert(`${t("올바르지 않은 링크는 제외했습니다")}:\n${badLinks.join('\n')}`)
 
     const { data: created, error } = await supabase.from('service_cases').insert([{
       case_number: caseNo,
@@ -648,6 +652,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setNewServiceSn('')
       setAttachedFiles([])
       setNewLinkIds([])
+      setNewMediaLinks('')
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
@@ -682,6 +687,27 @@ const handleLogin = async (e: React.FormEvent) => {
     openReport(saved || { ...reportModalCase, ...patch })
   }
 
+  // 📏 용량 초과 안내
+  const tooBigMessage = (list: string[]) =>
+    `${t("용량이 너무 큽니다.")}\n${t("동영상은 1개당")} ${MAX_VIDEO_MB}MB, ${t("사진은 1개당")} ${MAX_IMAGE_MB}MB${t("까지만 올릴 수 있습니다.")}\n\n${list.join('\n')}\n\n${t("용량이 큰 파일은 구글 드라이브에 올린 뒤 '🔗 링크 추가'로 기재해 주세요.")}`
+  const isTooBig = (f: File) => {
+    const mb = f.size / 1048576
+    return f.type.startsWith('video/') ? mb > MAX_VIDEO_MB : mb > MAX_IMAGE_MB
+  }
+  const parseLinks = (text: string) => text.split(/[\n\s]+/).map(x => x.trim()).filter(Boolean)
+
+  // 🔗 레포트에 링크 추가 (Google Drive 등)
+  const addCaseLinkUrl = async () => {
+    if (!reportModalCase) return
+    const url = (prompt(t("링크 주소를 붙여넣으세요 (Google Drive 공유 링크 등)")) || '').trim()
+    if (!url) return
+    if (!isValidLink(url)) return alert(t("올바른 링크 주소가 아닙니다. https:// 로 시작하는 주소를 넣어 주세요."))
+    if ((reportModalCase.file_urls || []).includes(url)) return alert(t("이미 추가된 링크입니다."))
+    const { error } = await supabase.from('service_cases').update({ file_urls: [...(reportModalCase.file_urls || []), url] }).eq('id', reportModalCase.id)
+    if (error) return alert(`${t("저장 실패")}: ${error.message}`)
+    refreshOpenCase(reportModalCase.id); loadAllData()
+  }
+
   // 📷 레포트 사진/동영상 추가 · 삭제 (바로 저장)
   const addCaseMedia = async (files: File[]) => {
     if (!reportModalCase || files.length === 0) return
@@ -692,7 +718,9 @@ const handleLogin = async (e: React.FormEvent) => {
       if (error) alert(`${t("저장 실패")}: ${error.message}`)
     }
     setMediaBusy(false)
+    if (up.tooBig.length) alert(tooBigMessage(up.tooBig))
     if (up.skipped.length) alert(`${t("올리지 못한 파일")}:\n${up.skipped.join('\n')}`)
+    else if (up.tooBig.length) { /* 안내 완료 */ }
     else if (up.savedMB >= 1) alert(`${up.urls.length}${t("개 첨부 완료")} (${t("사진 용량")} ${up.savedMB.toFixed(1)}MB ${t("절약")})`)
     refreshOpenCase(reportModalCase.id); loadAllData()
   }
@@ -2524,9 +2552,16 @@ const handleLogin = async (e: React.FormEvent) => {
                     type="file" 
                     multiple 
                     accept="image/*,video/*" 
-                    onChange={(e) => setAttachedFiles(Array.from(e.target.files || []))}
+                    onChange={(e) => {
+                      const all = Array.from(e.target.files || []) as File[]
+                      const big = all.filter(isTooBig)
+                      if (big.length) alert(tooBigMessage(big.map(f => `${f.name} (${(f.size / 1048576).toFixed(0)}MB)`)))
+                      setAttachedFiles(all.filter(f => !isTooBig(f)))
+                    }}
                     className="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer border-2 border-dashed border-slate-200 p-2 rounded-xl"
                   />
+                  <label className="block font-bold text-slate-700 mt-3 mb-1">{t("🔗 동영상 / 파일 링크 (Google Drive 등, 한 줄에 하나)")}</label>
+                  <textarea rows={2} value={newMediaLinks} onChange={e => setNewMediaLinks(e.target.value)} placeholder="https://drive.google.com/file/d/..." className="w-full border-2 border-slate-200 rounded-xl px-3 py-2 text-xs font-mono" />
                   {attachedFiles.length > 0 && (
                     <div className="mt-2 text-xs text-blue-600 font-bold bg-blue-50 p-2 rounded-lg flex flex-wrap gap-2">
                       <span>{t("선택된 파일")}{' '}{attachedFiles.length}{t("개:")}</span>
@@ -2822,12 +2857,22 @@ const handleLogin = async (e: React.FormEvent) => {
                         <input type="file" multiple accept="image/*,video/*" className="hidden" onChange={e => { const f = Array.from(e.target.files || []) as File[]; e.target.value = ''; addCaseMedia(f) }} />
                       </label>
                     )}
+                    {editMode && reportModalCase.qa_status !== 'approved' && (
+                      <button onClick={addCaseLinkUrl} className="ml-2 normal-case bg-slate-700 hover:bg-slate-800 text-white rounded px-2.5 py-1 text-[11px] font-bold print:hidden">{t("🔗 링크 추가")}</button>
+                    )}
                   </h3>
                   <div className="border border-slate-900 p-2 grid grid-cols-2 md:grid-cols-4 gap-2">
                     {(reportModalCase.file_urls || []).length === 0 && <p className="col-span-full text-xs text-slate-400 p-2">{t("첨부된 사진/동영상이 없습니다.")}</p>}
                     {(reportModalCase.file_urls || []).map((u: string, i: number) => (
-                      <div key={u} className={`relative group border border-slate-200 rounded overflow-hidden bg-slate-50 ${isVideoUrl(u) ? 'print:hidden' : ''}`}>
-                        {isVideoUrl(u)
+                      <div key={u} className={`relative group border border-slate-200 rounded overflow-hidden bg-slate-50 ${!isStorageUrl(u) ? 'col-span-2' : isVideoUrl(u) ? 'print:hidden' : ''}`}>
+                        {!isStorageUrl(u) ? (
+                          <div className="h-full flex flex-col">
+                            {isDriveUrl(u) && drivePreviewUrl(u) && <iframe src={drivePreviewUrl(u)!} title="drive" allow="autoplay" className="w-full h-36 bg-black print:hidden" />}
+                            <a href={u} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-blue-700 hover:underline break-all">
+                              <span>{isDriveUrl(u) ? '📁 Google Drive' : '🔗'}</span><span className="truncate print:whitespace-normal">{u}</span>
+                            </a>
+                          </div>
+                        ) : isVideoUrl(u)
                           ? <video src={u} controls preload="metadata" className="w-full h-36 object-contain bg-black" />
                           : <a href={u} target="_blank" rel="noreferrer"><img src={u} alt={`photo ${i + 1}`} loading="lazy" className="w-full h-36 object-cover" /></a>}
                         {editMode && reportModalCase.qa_status !== 'approved' && (
