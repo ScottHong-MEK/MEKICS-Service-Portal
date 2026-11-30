@@ -24,3 +24,13 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* 📝 MR 양식 인쇄: MR 창만 A4로 출력 */
+@media print {
+  @page { size: A4; margin: 0; }
+  body.print-mr > *:not(#mr-root) { display: none !important; }
+  body.print-mr #mr-root { position: static !important; overflow: visible !important; }
+  body.print-mr .mr-page { break-after: page; margin: 0 !important; min-height: 296mm; }
+  body.print-mr .mr-page:last-child { break-after: auto; }
+  body.print-mr * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

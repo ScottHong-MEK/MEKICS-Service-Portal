@@ -9,17 +9,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
+import { MR_STATUSES } from './MrForm'
 
 export type DocFile = { name: string; path: string; size: number; type: string }
 export type LinkedDoc = {
   id: string; doc_type: 'complaint' | 'mr'; doc_no: string; title: string
   doc_date: string | null; status: string | null; summary: string | null; files: DocFile[]
   created_at: string; created_by: string | null; updated_at?: string
+  form?: any                     // MR 웹 양식 내용
 }
 
 const BUCKET = 'linked-docs'
 export const DOC_TYPE_LABEL: Record<string, string> = { complaint: '고객불만', mr: 'MR' }
-export const DOC_STATUS: Record<string, string[]> = { complaint: ['접수', '처리중', '종결'], mr: ['접수', '검토중', '반영완료', '기각'] }
+export const DOC_STATUS: Record<string, string[]> = { complaint: ['접수', '처리중', '종결'], mr: MR_STATUSES }
 const typeCls = (t: string) => t === 'complaint' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-violet-50 text-violet-700 border-violet-200'
 const fmtSize = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`
 
@@ -215,8 +217,8 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved }: {
 // ------------------------------------------------------------------
 // 보기 (내용 + 첨부 미리보기 + 연계된 서비스 이력)
 // ------------------------------------------------------------------
-export function DocViewerModal({ doc, onClose, onEdit, onOpenCase }: {
-  doc: LinkedDoc; onClose: () => void; onEdit?: () => void; onOpenCase?: (caseId: string) => void
+export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr }: {
+  doc: LinkedDoc; onClose: () => void; onEdit?: () => void; onOpenCase?: (caseId: string) => void; onOpenMr?: () => void
 }) {
   const { t } = useLang()
   const [urls, setUrls] = useState<Record<string, string>>({})
@@ -245,6 +247,7 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase }: {
           <DocTypeBadge type={doc.doc_type} />
           <h3 className="text-lg font-black text-slate-800"><span className="font-mono">{doc.doc_no}</span> · {doc.title}</h3>
           <div className="ml-auto flex gap-2">
+            {doc.doc_type === 'mr' && onOpenMr && <button onClick={onOpenMr} className="bg-violet-600 hover:bg-violet-700 text-white rounded-lg px-3 py-1 text-sm font-bold">{t('📝 MR 양식 열기 / 인쇄')}</button>}
             {onEdit && <button onClick={onEdit} className="border border-slate-200 hover:bg-slate-100 rounded-lg px-3 py-1 text-sm font-bold">{t('✏️ 수정')}</button>}
             <button onClick={onClose} className="text-slate-500 hover:text-slate-900 border border-slate-200 rounded-lg px-3 py-1 text-sm font-bold">{t('닫기')} ✕</button>
           </div>
@@ -304,8 +307,8 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase }: {
 // ------------------------------------------------------------------
 // 목록 탭
 // ------------------------------------------------------------------
-export function DocsTab({ docs, linkCounts, onCreate, onOpen }: {
-  docs: LinkedDoc[]; linkCounts: Record<string, number>; onCreate: () => void; onOpen: (d: LinkedDoc) => void
+export function DocsTab({ docs, linkCounts, onCreate, onOpen, onCreateMr }: {
+  docs: LinkedDoc[]; linkCounts: Record<string, number>; onCreate: () => void; onOpen: (d: LinkedDoc) => void; onCreateMr?: () => void
 }) {
   const { t } = useLang()
   const [type, setType] = useState<'all' | 'complaint' | 'mr'>('all')
@@ -322,6 +325,7 @@ export function DocsTab({ docs, linkCounts, onCreate, onOpen }: {
             <option value="all">{t('전체')}</option><option value="complaint">{t('고객불만')}</option><option value="mr">MR</option>
           </select>
           <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('번호 또는 제목으로 검색')} className="border rounded-lg px-3 py-2 text-sm w-64" />
+          {onCreateMr && <button onClick={onCreateMr} className="bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold px-4 py-2 rounded-lg">{t('📝 MR 작성')}</button>}
           <button onClick={onCreate} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-lg">{t('+ 새로 등록')}</button>
         </div>
       </div>
@@ -336,7 +340,7 @@ export function DocsTab({ docs, linkCounts, onCreate, onOpen }: {
               <tr key={d.id} onClick={() => onOpen(d)} className="border-t border-slate-100 hover:bg-blue-50 cursor-pointer">
                 <td className="p-3"><DocTypeBadge type={d.doc_type} /></td>
                 <td className="p-3 font-mono font-bold text-blue-700">{d.doc_no}</td>
-                <td className="p-3 max-w-md truncate">{d.title}</td>
+                <td className="p-3 max-w-md truncate">{d.title}{d.doc_type === 'mr' && d.form && Object.keys(d.form).length > 0 && <span className="ml-2 text-[10px] bg-violet-50 text-violet-700 border border-violet-200 rounded px-1.5">{t('양식')}{d.form?.signs?.approved ? ' ✔' : ''}</span>}</td>
                 <td className="p-3 font-mono text-slate-600">{d.doc_date || '-'}</td>
                 <td className="p-3">{d.status ? t(d.status) : '-'}</td>
                 <td className="p-3 text-slate-500">{d.files?.length ? `📎 ${d.files.length}` : '-'}</td>
