@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
+import { pickName, pickPosition } from '../lib/names'
 
 type Comment = { id: number; body: string; author: string; created_at: string; updated_at: string | null; deleted: boolean }
 
@@ -15,9 +16,9 @@ export function CommentThread({ targetType, targetId, myUserId, isAdmin, classNa
   targetType: 'case' | 'doc'; targetId: string; myUserId?: string | null; isAdmin?: boolean; className?: string
   onChanged?: () => void        // 댓글 수 갱신용
 }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const [items, setItems] = useState<Comment[]>([])
-  const [names, setNames] = useState<Record<string, { full_name: string; position: string | null }>>({})
+  const [names, setNames] = useState<Record<string, { full_name: string; name_en?: string | null; position: string | null }>>({})
   const [text, setText] = useState('')
   const [editing, setEditing] = useState<{ id: number; body: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -74,7 +75,7 @@ export function CommentThread({ targetType, targetId, myUserId, isAdmin, classNa
           return (
             <li key={c.id} className={`rounded-xl px-3 py-2 border ${mine ? 'bg-blue-50/60 border-blue-100' : 'bg-slate-50 border-slate-100'}`}>
               <div className="flex items-center gap-2 text-xs">
-                <b className="text-slate-800">{who?.full_name || t('알 수 없음')}{who?.position ? ` ${who.position}` : ''}</b>
+                <b className="text-slate-800">{who ? pickName(who, lang) : t('알 수 없음')}{who?.position ? ` ${pickPosition(who.position, lang)}` : ''}</b>
                 <span className="text-slate-400 font-mono">{fmt(c.created_at)}</span>
                 {c.updated_at && !c.deleted && <span className="text-slate-400">({t('수정됨')})</span>}
                 {!c.deleted && (mine || isAdmin) && editing?.id !== c.id && (

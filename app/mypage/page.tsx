@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
+import { pickPosition } from '../lib/names'
 import { ROLE_LABELS, type Role } from '../actions'
 
 const LEVEL_LABELS: Record<string, string> = { none: '결재 권한 없음', review: '검토 (팀원)', final: '최종 승인 (그룹장/팀장)' }
@@ -15,11 +16,11 @@ const SIG_W = 400
 const SIG_H = 160
 
 export default function MyPage() {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const [loading, setLoading] = useState(true)
   const [email, setEmail] = useState('')
   const [profile, setProfile] = useState<any>(null)
-  const [form, setForm] = useState({ full_name: '', department: '', phone: '' })
+  const [form, setForm] = useState({ full_name: '', name_en: '', department: '', phone: '' })
   const [signature, setSignature] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [pw, setPw] = useState({ next: '', confirm: '' })
@@ -35,7 +36,7 @@ export default function MyPage() {
       setEmail(user.email || '')
       const { data } = await supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle()
       setProfile(data)
-      setForm({ full_name: data?.full_name || '', department: data?.department || '', phone: data?.phone || '' })
+      setForm({ full_name: data?.full_name || '', name_en: data?.name_en || '', department: data?.department || '', phone: data?.phone || '' })
       setSignature(data?.signature || null)
       setLoading(false)
     })()
@@ -94,10 +95,10 @@ export default function MyPage() {
   }
 
   const saveProfile = async () => {
-    if (!form.full_name.trim()) return alert(t('이름을 입력해 주세요.'))
+    if (!form.full_name.trim() && !form.name_en.trim()) return alert(t('이름을 입력해 주세요.'))
     setSaving(true)
     const { error } = await supabase.rpc('update_my_profile', {
-      p_full_name: form.full_name, p_phone: form.phone, p_department: form.department, p_signature: signature,
+      p_full_name: form.full_name, p_phone: form.phone, p_department: form.department, p_signature: signature, p_name_en: form.name_en,
     })
     setSaving(false)
     if (error) return alert(`${t('저장 실패')}: ${error.message}`)
@@ -136,7 +137,7 @@ export default function MyPage() {
         <section className="bg-white rounded-2xl border border-slate-200 p-6 grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
           <div><p className="text-xs text-slate-500">{t('이메일 (ID)')}</p><p className="font-mono font-bold">{email}</p></div>
           <div><p className="text-xs text-slate-500">{t('역할')}</p><p className="font-bold">{profile?.role ? t(ROLE_LABELS[profile.role as Role] || profile.role) : '-'}</p></div>
-          <div><p className="text-xs text-slate-500">{t('직책')}</p><p className="font-bold">{profile?.position || '-'}</p></div>
+          <div><p className="text-xs text-slate-500">{t('직책')}</p><p className="font-bold">{pickPosition(profile?.position, lang) || '-'}</p></div>
           <div><p className="text-xs text-slate-500">{t('결재 권한')}</p><p className="font-bold">{t(LEVEL_LABELS[profile?.approval_level || 'none'])}</p></div>
           <p className="col-span-2 md:col-span-4 text-[11px] text-slate-400">{t('역할 · 직책 · 결재 권한은 관리자 설정에서 변경합니다.')}</p>
         </section>
@@ -144,8 +145,10 @@ export default function MyPage() {
         {/* 내 정보 */}
         <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 text-sm">
           <h2 className="font-black text-slate-800">{t('내 정보')}</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div><label className="block font-bold text-slate-700 mb-1">{t('이름')}</label><input className={input} value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} /></div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div><label className="block font-bold text-slate-700 mb-1">{t('한글 이름')}</label><input className={input} value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} placeholder={t('예: 홍길동')} /></div>
+            <div><label className="block font-bold text-slate-700 mb-1">{t('영문 이름')}</label><input className={input} value={form.name_en} onChange={e => setForm({ ...form, name_en: e.target.value })} placeholder="Gildong Hong" /></div>
+            <p className="md:col-span-2 text-[11px] text-slate-400 -mt-2">{t('한국어 화면에는 한글 이름, EN 화면에는 영문 이름이 표시됩니다. 한쪽만 입력하면 그 이름으로 표시됩니다.')}</p>
             <div><label className="block font-bold text-slate-700 mb-1">{t('부서')}</label><input className={input} value={form.department} onChange={e => setForm({ ...form, department: e.target.value })} placeholder={t('예: 고객서비스팀')} /></div>
             <div><label className="block font-bold text-slate-700 mb-1">{t('연락처')}</label><input className={input} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} /></div>
           </div>
