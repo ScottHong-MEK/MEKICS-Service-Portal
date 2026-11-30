@@ -1410,6 +1410,7 @@ const handleLogin = async (e: React.FormEvent) => {
               <img src="/MEKICS-Service-Portal/logo.png" alt="MEK Logo" className="h-8 w-auto object-contain" />
             </div>
             <p className="text-lg font-black text-slate-100 tracking-wide">Global Service Portal Admin</p>
+            <p className="text-xs font-bold text-blue-300 tracking-wide">Made by {lang === 'en' ? 'Scott Hong (홍선우)' : '홍선우 (Scott Hong)'}</p>
             <p className="text-xs text-slate-400">{t("포털 접속을 위해 관리자 계정으로 로그인하세요.")}</p>
           </div>
 
@@ -1495,6 +1496,7 @@ const handleLogin = async (e: React.FormEvent) => {
           >
             Global Service Portal
           </p>
+          <p className="mt-1 text-[11px] font-bold text-blue-300 tracking-wide">Made by {lang === 'en' ? 'Scott Hong (홍선우)' : '홍선우 (Scott Hong)'}</p>
           
           <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3">
             <span className="bg-blue-600/30 text-blue-300 text-[10px] font-bold px-2 py-0.5 rounded border border-blue-500/30">
