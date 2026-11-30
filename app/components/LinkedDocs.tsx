@@ -254,7 +254,7 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myU
       const paths = (doc.files || []).map(f => f.path)
       if (paths.length) {
         const { data } = await supabase.storage.from(BUCKET).createSignedUrls(paths, 3600)
-        if (data) setUrls(Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path as string, x.signedUrl])))
+        if (data) setUrls(Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path as string, x.signedUrl as string])))
       }
       setPreview((doc.files || []).find(f => f.type === 'application/pdf' || f.type.startsWith('image/')) || null)
       const { data: links } = await supabase.from('service_case_links')
