@@ -16,7 +16,7 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
-const ROLES = ['hq_admin', 'hq_engineer', 'dealer_admin', 'dealer_engineer']
+const ROLES = ['hq_admin', 'hq_engineer', 'hq_qa', 'dealer_admin', 'dealer_engineer']
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { ...cors, 'Content-Type': 'application/json' } })
 const fail = (message: string) => json({ success: false, message })
 
