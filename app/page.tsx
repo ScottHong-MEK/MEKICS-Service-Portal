@@ -297,6 +297,7 @@ export default function Dashboard() {
   const [myPosition, setMyPosition] = useState('')
   const [myDept, setMyDept] = useState('')
   const [mrDoc, setMrDoc] = useState<LinkedDoc | null>(null)   // 📝 MR 웹 양식
+  const isDealer = !!myRole && myRole.startsWith('dealer_')   // 대리점 계정: 서비스 / 워런티 / 다운로드만
   const isQaApprover = myLevel === 'review' || myLevel === 'final'   // 결재 권한 (관리자 설정에서 계정별 지정)
   const isFinalApprover = myLevel === 'final'                        // 최종 승인 (그룹장 / 팀장)
   // 결재 가능한 상태: 팀원 = 결재 대기, 그룹장/팀장 = 결재 대기 + 검토 완료
@@ -306,6 +307,7 @@ export default function Dashboard() {
   const [reportWide, setReportWide] = useState(false)
 
   // 🔗 연계 구분 + ✅ QA 결재
+  const [caseSearch, setCaseSearch] = useState('')   // 서비스 목록 검색 (접수번호 / 시리얼 / 병원 / 증상 / 연계번호)
   const [qaFilter, setQaFilter] = useState<'all' | 'none' | 'pending' | 'reviewed' | 'rejected' | 'approved'>('all')
   const [qaForm, setQaForm] = useState<LinkFields & { qa_comment: string }>({ ...EMPTY_LINK, qa_comment: '' })
   const [qaSaving, setQaSaving] = useState(false)
@@ -492,6 +494,26 @@ const handleLogin = async (e: React.FormEvent) => {
     setSession(null)
   }
 
+  // 🔄 서비스 관련 데이터만 다시 불러오기 (결재·수정·연계·댓글 후 — 매출/생산 데이터는 다시 받지 않아 빠름)
+  const loadServiceData = async () => {
+    try {
+      const caseData = await fetchAll((f, t) => supabase.from('service_cases').select('*').order('created_at', { ascending: false }).range(f, t))
+      setAllServiceCases(caseData)
+    } catch (err: any) {
+      alert(`데이터 조회 실패: ${err.message}`)
+    }
+    const { data: docData } = await supabase.from('linked_docs').select('*').order('created_at', { ascending: false })
+    setLinkedDocs((docData as LinkedDoc[]) || [])
+    const { data: linkRows } = await supabase.from('service_case_links').select('doc_id')
+    const counts: Record<string, number> = {}
+    for (const r of (linkRows || []) as any[]) counts[r.doc_id] = (counts[r.doc_id] || 0) + 1
+    setLinkCounts(counts)
+    const { data: cRows } = await supabase.from('comments').select('target_id').eq('deleted', false)
+    const cc: Record<string, number> = {}
+    for (const r of (cRows || []) as any[]) cc[r.target_id] = (cc[r.target_id] || 0) + 1
+    setCommentCounts(cc)
+  }
+
   const loadAllData = async () => {
     setLoading(true)
     // 내 역할 / 이름 (결재 권한)
@@ -515,25 +537,14 @@ const handleLogin = async (e: React.FormEvent) => {
       const dealerData = await fetchAll((f, t) => supabase.from('dealers').select('code, name').order('code').range(f, t))
       setDealers(Object.fromEntries(dealerData.map((d: any) => [d.code, d.name])))
 
-      const caseData = await fetchAll((f, t) => supabase.from('service_cases').select('*').order('created_at', { ascending: false }).range(f, t))
-      setAllServiceCases(caseData)
-
       const salesData = await fetchAll((f, t) => supabase.from('sales_records').select('*').order('sales_date', { ascending: false }).order('id').range(f, t))
       setSalesRecords(salesData)
     } catch (err: any) {
       alert(`데이터 조회 실패: ${err.message}`)
     }
 
-    const { data: docData } = await supabase.from('linked_docs').select('*').order('created_at', { ascending: false })
-    setLinkedDocs((docData as LinkedDoc[]) || [])
-    const { data: linkRows } = await supabase.from('service_case_links').select('doc_id')
-    const counts: Record<string, number> = {}
-    for (const r of (linkRows || []) as any[]) counts[r.doc_id] = (counts[r.doc_id] || 0) + 1
-    setLinkCounts(counts)
-    const { data: cRows } = await supabase.from('comments').select('target_id').eq('deleted', false)
-    const cc: Record<string, number> = {}
-    for (const r of (cRows || []) as any[]) cc[r.target_id] = (cc[r.target_id] || 0) + 1
-    setCommentCounts(cc)
+    await loadServiceData()
+
 
     const { data: downloadData } = await supabase.from('download_files').select('*').order('id', { ascending: false })
     if (downloadData) setDownloadFiles(downloadData)
@@ -668,7 +679,7 @@ const handleLogin = async (e: React.FormEvent) => {
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
         cause_code: 'X', action_code: 'PC00', remark: ''
       })
-      loadAllData()
+      loadServiceData()
     } else {
       alert(`접수 실패: ${error.message}`)
     }
@@ -693,7 +704,7 @@ const handleLogin = async (e: React.FormEvent) => {
     const { data: saved, error } = await supabase.from('service_cases').update(patch).eq('id', reportModalCase.id).select().maybeSingle()
     if (error) return alert(`${t("저장 실패")}: ${error.message}`)
     alert(submit ? t("저장 완료 — 품질보증그룹 결재가 상신되었습니다.") : t("저장되었습니다."))
-    loadAllData()
+    loadServiceData()
     openReport(saved || { ...reportModalCase, ...patch })
   }
 
@@ -715,7 +726,7 @@ const handleLogin = async (e: React.FormEvent) => {
     if ((reportModalCase.file_urls || []).includes(url)) return alert(t("이미 추가된 링크입니다."))
     const { error } = await supabase.from('service_cases').update({ file_urls: [...(reportModalCase.file_urls || []), url] }).eq('id', reportModalCase.id)
     if (error) return alert(`${t("저장 실패")}: ${error.message}`)
-    refreshOpenCase(reportModalCase.id); loadAllData()
+    refreshOpenCase(reportModalCase.id); loadServiceData()
   }
 
   // 📷 레포트 사진/동영상 추가 · 삭제 (바로 저장)
@@ -732,7 +743,7 @@ const handleLogin = async (e: React.FormEvent) => {
     if (up.skipped.length) alert(`${t("올리지 못한 파일")}:\n${up.skipped.join('\n')}`)
     else if (up.tooBig.length) { /* 안내 완료 */ }
     else if (up.savedMB >= 1) alert(`${up.urls.length}${t("개 첨부 완료")} (${t("사진 용량")} ${up.savedMB.toFixed(1)}MB ${t("절약")})`)
-    refreshOpenCase(reportModalCase.id); loadAllData()
+    refreshOpenCase(reportModalCase.id); loadServiceData()
   }
   const removeCaseMedia = async (url: string) => {
     if (!reportModalCase || !confirm(t("이 첨부파일을 삭제하시겠습니까?"))) return
@@ -740,7 +751,7 @@ const handleLogin = async (e: React.FormEvent) => {
     if (error) return alert(`${t("삭제 실패")}: ${error.message}`)
     const path = storagePathFromUrl(url)
     if (path) await supabase.storage.from(MEDIA_BUCKET).remove([path])   // 권한이 없으면 목록에서만 빠짐
-    refreshOpenCase(reportModalCase.id); loadAllData()
+    refreshOpenCase(reportModalCase.id); loadServiceData()
   }
 
   // 📎 열린 레포트의 연계 문서
@@ -760,15 +771,29 @@ const handleLogin = async (e: React.FormEvent) => {
     if (!reportModalCase) return
     const { error } = await supabase.from('service_case_links').insert([{ case_id: reportModalCase.id, doc_id: docId }])
     if (error) return alert(`${t("연계 실패")}: ${error.message}`)
-    refreshOpenCase(reportModalCase.id); loadAllData()
+    refreshOpenCase(reportModalCase.id); loadServiceData()
   }
   const removeCaseLink = async (docId: string) => {
     if (!reportModalCase) return
     if (!confirm(t("이 문서와의 연계를 해제하시겠습니까?"))) return
     const { error } = await supabase.from('service_case_links').delete().eq('case_id', reportModalCase.id).eq('doc_id', docId)
     if (error) return alert(`${t("연계 해제 실패")}: ${error.message}`)
-    refreshOpenCase(reportModalCase.id); loadAllData()
+    refreshOpenCase(reportModalCase.id); loadServiceData()
   }
+  // 대리점 계정이 본사 전용 화면에 있으면 서비스 현황으로
+  useEffect(() => {
+    if (isDealer && ['home', 'production', 'sales', 'links'].includes(activeTab)) setActiveTab('service')
+  }, [isDealer, activeTab])
+
+  // 🔎 서비스 목록: QA 결재 필터 + 검색어
+  const visibleCases = allServiceCases.filter(sc => {
+    if (qaFilter !== 'all' && (sc.qa_status || 'none') !== qaFilter) return false
+    const q = caseSearch.trim().toLowerCase()
+    if (!q) return true
+    return [sc.case_number, sc.serial_number, sc.hospital_name, sc.symptom, sc.issue_description, sc.complaint_ref, sc.mr_ref, sc.product_model]
+      .some(v => String(v || '').toLowerCase().includes(q))
+  })
+
   // ⚠️ 저장되지 않은 변경 확인
   const changedEfKeys = Object.keys(ef).filter(k => String(ef[k] ?? '') !== String(efOrig[k] ?? ''))
   const isDirty = editMode && changedEfKeys.length > 0
@@ -808,7 +833,7 @@ const handleLogin = async (e: React.FormEvent) => {
       form: { writer_name: myName, writer_dept: myDept, write_date: new Date().toISOString().slice(0, 10), title: '' },
     }]).select().single()
     if (error) return alert(`${t("저장 실패")}: ${error.message}`)
-    await loadAllData()
+    await loadServiceData()
     setMrDoc(data as LinkedDoc)
   }
 
@@ -874,7 +899,7 @@ const handleLogin = async (e: React.FormEvent) => {
     }).eq('id', reportModalCase.id).select().maybeSingle()
     setQaSaving(false)
     if (error) return alert(`${t("결재 처리 실패")}: ${error.message}`)
-    loadAllData()
+    loadServiceData()
     if (saved) openReport(saved)
   }
 
@@ -939,7 +964,7 @@ const handleLogin = async (e: React.FormEvent) => {
     if (error) return alert(`${t("결재 처리 실패")}: ${error.message}`)
     alert(`${targets.length}${decision === 'approved' ? t("건 승인 완료") : decision === 'reviewed' ? t("건 검토 완료") : t("건 반려 완료")}`)
     setSelectedCaseIds([])
-    loadAllData()
+    loadServiceData()
   }
 
   // LOT / HW / SW 버전으로 장비 역추적 (현재 장착 중인 구성품 기준)
@@ -1449,11 +1474,11 @@ const handleLogin = async (e: React.FormEvent) => {
         </div>
 
         <nav className="flex-1 px-4 space-y-2">
-          <button onClick={() => { setActiveTab('home'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'home' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📊 종합 대시보드")}</button>
-          <button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>
-          <button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출이력조회")}</button>
+          {!isDealer && (<button onClick={() => { setActiveTab('home'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'home' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📊 종합 대시보드")}</button>)}
+          {!isDealer && (<button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>)}
+          {!isDealer && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출이력조회")}</button>)}
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
-          <button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>
+          {!isDealer && (<button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>)}
           <button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
         </nav>
@@ -1462,12 +1487,12 @@ const handleLogin = async (e: React.FormEvent) => {
       </aside>
 
       {/* 2. 메인 콘텐츠 영역 */}
-      <div className="flex-1 ml-64 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 ml-64 flex flex-col min-h-screen print:ml-0">
         <header className="sticky top-0 z-40 bg-white border-b border-slate-200 px-8 py-5 flex justify-between items-center print:hidden shadow-sm">
           <h2 className="text-xl font-black text-slate-800">{t(pageTitles[activeTab])}</h2>
         </header>
 
-        <main className="flex-1 p-8 space-y-8 print:p-0">
+        <main className="flex-1 min-w-0 p-8 space-y-8 print:p-0">
           
           {/* 📊 통합 대시보드 (Home) - 매출 및 서비스 한눈에 보기 */}
           {activeTab === 'home' && (
@@ -2193,6 +2218,9 @@ const handleLogin = async (e: React.FormEvent) => {
                       </button>
                     )
                   })}
+                  <input value={caseSearch} onChange={e => setCaseSearch(e.target.value)} placeholder={t("🔎 접수번호 / 시리얼 / 병원 / 증상 검색")}
+                    className="ml-2 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-normal w-64 focus:border-blue-400 outline-none" />
+                  {caseSearch && <span className="text-slate-500">{visibleCases.length}{t("건")}</span>}
                   {isQaApprover && (
                     <div className="ml-auto flex items-center gap-2">
                       <span className="text-slate-500">{t("선택")} {selectedCaseIds.length}{t("건")}</span>
@@ -2208,13 +2236,13 @@ const handleLogin = async (e: React.FormEvent) => {
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
                       <tr>{isQaApprover && (() => {
-                        const pendingVisible = allServiceCases.filter(c => (qaFilter === 'all' || (c.qa_status || 'none') === qaFilter) && canActOn(c.qa_status)).map(c => c.id)
+                        const pendingVisible = visibleCases.filter(c => canActOn(c.qa_status)).map(c => c.id)
                         const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
                         return <th className="p-4"><input type="checkbox" title={t("결재 대기 건 전체 선택")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
                       })()}<th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
                     </thead>
                     <tbody>
-                      {allServiceCases.filter(sc => qaFilter === 'all' || (sc.qa_status || 'none') === qaFilter).map((sc) => {
+                      {visibleCases.map((sc) => {
                         const causeLabel = CAUSE_CLASSIFICATIONS.find(x => x.code === sc.cause_code)?.label || sc.cause_code || '미분류'
                         const actionLabel = ACTION_CLASSIFICATIONS.find(x => x.code === sc.action_code)?.label || sc.action_code || '미결정'
                         return (
@@ -2471,10 +2499,10 @@ const handleLogin = async (e: React.FormEvent) => {
           <div className="bg-white rounded-3xl max-w-2xl w-full p-8 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
               <div>
-                <h3 className="text-2xl font-black text-slate-800 flex items-center gap-3">{t("🛠️ 신규 서비스 접수 (Service Request)")}</h3>
+                <h3 className="text-2xl font-black text-slate-800 flex items-center gap-3">{t("🛠️ 신규 서비스 접수")}</h3>
                 <p className="text-xs text-slate-500 mt-1">{t("접수자")}: <b className="text-slate-700">{myName}{myPosition ? ` ${myPosition}` : ''}</b> · {t("로그인한 계정으로 자동 기록됩니다.")}</p>
               </div>
-              <button onClick={() => setShowNewServiceModal(false)} className="text-slate-400 hover:text-slate-700 text-2xl font-bold">✖</button>
+              <button onClick={() => setShowNewServiceModal(false)} className="flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
             </div>
 
             <form onSubmit={handleSubmitNewService} className="space-y-6 text-sm">
@@ -2533,30 +2561,30 @@ const handleLogin = async (e: React.FormEvent) => {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("Name of Hospital / 고객사명")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("고객사명 (병원)")}</label>
                   <input type="text" value={serviceForm.hospital_name} onChange={e => setServiceForm({...serviceForm, hospital_name: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("Contact Person / 담당자")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("담당자")}</label>
                   <input type="text" placeholder={t("예: Terry Wang")} value={serviceForm.contact_person} onChange={e => setServiceForm({...serviceForm, contact_person: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5" />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("Contact Phone / 연락처")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("연락처")}</label>
                   <input type="text" placeholder={t("예: 010-0000-0000")} value={serviceForm.contact_phone} onChange={e => setServiceForm({...serviceForm, contact_phone: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5" />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("E-mail / 이메일")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("이메일")}</label>
                   <input type="email" placeholder={t("예: Terry.wang@symbiomed.com")} value={serviceForm.email} onChange={e => setServiceForm({...serviceForm, email: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5" />
                 </div>
               </div>
 
               <div className="space-y-4 border-t border-slate-100 pt-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("Symptom / 주요 고장 증상")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("주요 고장 증상")}</label>
                   <input type="text" required placeholder={t("예: Humidifier Failure / Power Error")} value={serviceForm.symptom} onChange={e => setServiceForm({...serviceForm, symptom: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-semibold" />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("Problem Description / 문제 상세 내역")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("문제 상세 내역")}</label>
                   <textarea 
                     rows={6} 
                     placeholder={t("고장 현상(Symptom)과 특이사항을 상세히 기재해 주세요.\n- 언제부터 발생했나요?\n- 특정 에러 코드(Error Code)가 있나요?\n- 기타 특이사항:")} 
@@ -2998,7 +3026,7 @@ const handleLogin = async (e: React.FormEvent) => {
             </div>
 
             {/* 💬 건별 댓글 */}
-            <CommentThread targetType="case" targetId={reportModalCase.id} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} className="mt-6" />
+            <CommentThread targetType="case" targetId={reportModalCase.id} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} className="mt-6" onChanged={loadServiceData} />
           </div>
         </div>
       )}
@@ -3007,20 +3035,20 @@ const handleLogin = async (e: React.FormEvent) => {
       {docViewer && (
         <DocViewerModal doc={docViewer} onClose={() => setDocViewer(null)}
           onEdit={() => { setDocEditor({ initial: docViewer, target: 'none' }); setDocViewer(null) }}
-          onOpenCase={openCaseById} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'}
+          onOpenCase={openCaseById} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
           onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }} />
       )}
       {mrDoc && (
-        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'}
-          onClose={() => { setMrDoc(null); loadAllData() }}
-          onSaved={() => loadAllData()} />
+        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
+          onClose={() => { setMrDoc(null); loadServiceData() }}
+          onSaved={() => loadServiceData()} />
       )}
       {docEditor && (
         <DocEditorModal initial={docEditor.initial} onClose={() => setDocEditor(null)} canAssignNo={canAssignMrNo} userNames={portalUserNames} myName={myName}
           onSaved={async d => {
             const target = docEditor.target
             setDocEditor(null)
-            await loadAllData()
+            await loadServiceData()
             if (target === 'case' && reportModalCase && !caseDocIds.includes(d.id)) await addCaseLink(d.id)
             else if (target === 'new') setNewLinkIds(ids => ids.includes(d.id) ? ids : [...ids, d.id])
             else setDocViewer(d)

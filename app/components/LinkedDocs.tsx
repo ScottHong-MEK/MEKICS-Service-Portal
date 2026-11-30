@@ -240,9 +240,9 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved, canAssi
 // ------------------------------------------------------------------
 // 보기 (내용 + 첨부 미리보기 + 연계된 서비스 이력)
 // ------------------------------------------------------------------
-export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myUserId, isAdmin }: {
+export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myUserId, isAdmin, onCommentsChanged }: {
   doc: LinkedDoc; onClose: () => void; onEdit?: () => void; onOpenCase?: (caseId: string) => void; onOpenMr?: () => void
-  myUserId?: string | null; isAdmin?: boolean
+  myUserId?: string | null; isAdmin?: boolean; onCommentsChanged?: () => void
 }) {
   const { t } = useLang()
   const [urls, setUrls] = useState<Record<string, string>>({})
@@ -326,7 +326,7 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myU
           )}
         </div>
         {/* 💬 건별 댓글 */}
-        <CommentThread targetType="doc" targetId={doc.id} myUserId={myUserId} isAdmin={isAdmin} />
+        <CommentThread targetType="doc" targetId={doc.id} myUserId={myUserId} isAdmin={isAdmin} onChanged={onCommentsChanged} />
       </div>
     </div>
   )

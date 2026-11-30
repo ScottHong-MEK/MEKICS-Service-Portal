@@ -11,8 +11,9 @@ import { useLang } from '../lib/i18n'
 
 type Comment = { id: number; body: string; author: string; created_at: string; updated_at: string | null; deleted: boolean }
 
-export function CommentThread({ targetType, targetId, myUserId, isAdmin, className = '' }: {
+export function CommentThread({ targetType, targetId, myUserId, isAdmin, className = '', onChanged }: {
   targetType: 'case' | 'doc'; targetId: string; myUserId?: string | null; isAdmin?: boolean; className?: string
+  onChanged?: () => void        // 댓글 수 갱신용
 }) {
   const { t } = useLang()
   const [items, setItems] = useState<Comment[]>([])
@@ -44,19 +45,19 @@ export function CommentThread({ targetType, targetId, myUserId, isAdmin, classNa
     setBusy(false)
     if (error) return alert(`${t('댓글 등록 실패')}: ${error.message}`)
     setText('')
-    load()
+    load(); onChanged?.()
   }
   const saveEdit = async () => {
     if (!editing || !editing.body.trim()) return
     const { error } = await supabase.from('comments').update({ body: editing.body.trim() }).eq('id', editing.id)
     if (error) return alert(`${t('저장 실패')}: ${error.message}`)
-    setEditing(null); load()
+    setEditing(null); load(); onChanged?.()
   }
   const remove = async (c: Comment) => {
     if (!confirm(t('이 댓글을 삭제하시겠습니까?'))) return
     const { error } = await supabase.from('comments').update({ deleted: true }).eq('id', c.id)
     if (error) return alert(`${t('삭제 실패')}: ${error.message}`)
-    load()
+    load(); onChanged?.()
   }
   const fmt = (v: string) => new Date(v).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
   const live = items.filter(c => !c.deleted).length
