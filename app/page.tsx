@@ -1410,7 +1410,6 @@ const handleLogin = async (e: React.FormEvent) => {
               <img src="/MEKICS-Service-Portal/logo.png" alt="MEK Logo" className="h-8 w-auto object-contain" />
             </div>
             <p className="text-lg font-black text-slate-100 tracking-wide">Global Service Portal Admin</p>
-            <p className="text-xs font-bold text-blue-300 tracking-wide">Made by {lang === 'en' ? 'Scott Hong (홍선우)' : '홍선우 (Scott Hong)'}</p>
             <p className="text-xs text-slate-400">{t("포털 접속을 위해 관리자 계정으로 로그인하세요.")}</p>
           </div>
 
@@ -1464,7 +1463,7 @@ const handleLogin = async (e: React.FormEvent) => {
             </button>
           </form>
 
-          <p className="text-[11px] text-center text-slate-600">© 2026 MEKICS Co., Ltd. Internal Use Only.</p>
+          <div className="text-[11px] text-center text-slate-600 space-y-0.5"><p>© 2026 MEKICS Co., Ltd. Internal Use Only.</p><p className="text-slate-500">Made by {lang === 'en' ? 'Scott Hong (홍선우)' : '홍선우 (Scott Hong)'}</p></div>
         </div>
       </div>
     )
@@ -1496,7 +1495,6 @@ const handleLogin = async (e: React.FormEvent) => {
           >
             Global Service Portal
           </p>
-          <p className="mt-1 text-[11px] font-bold text-blue-300 tracking-wide">Made by {lang === 'en' ? 'Scott Hong (홍선우)' : '홍선우 (Scott Hong)'}</p>
           
           <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3">
             <span className="bg-blue-600/30 text-blue-300 text-[10px] font-bold px-2 py-0.5 rounded border border-blue-500/30">
@@ -1520,7 +1518,7 @@ const handleLogin = async (e: React.FormEvent) => {
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
         </nav>
 
-        <div className="p-6 text-xs text-slate-500 font-medium"><p>© 2026 MEKICS.</p><p>All rights reserved.</p><p className="mt-1 text-slate-600">ver {APP_VERSION}</p></div>
+        <div className="p-6 text-xs text-slate-500 font-medium"><p>© 2026 MEKICS.</p><p>All rights reserved.</p><p className="mt-2 text-slate-400">Made by {lang === 'en' ? 'Scott Hong (홍선우)' : '홍선우 (Scott Hong)'}</p><p className="mt-1 text-slate-600">ver {APP_VERSION}</p></div>
       </aside>
 
       {/* 2. 메인 콘텐츠 영역 */}
