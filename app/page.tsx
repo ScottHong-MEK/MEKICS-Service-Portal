@@ -42,6 +42,9 @@ const FIELD_LABELS: Record<string, string> = {
 }
 const EMPTY_INTAKE = { hospital_name: '', contact_person: '', contact_phone: '', email: '', symptom: '', problem_description: '', priority: 'Medium', remark: '' }
 
+// 📄 서비스 레포트 양식 번호 (한국어 양식 번호는 품질 문서 번호에 맞게 수정)
+const REPORT_FORM_NO = { ko: 'MSF-820-002-KOR (Rev.00)', en: 'MSF-820-002-ENG (Rev.00)' } as const
+
 // ✅ 품질보증그룹 결재 상태
 const QA_STATUS: Record<string, { label: string; cls: string }> = {
   none:     { label: '미상신',   cls: 'bg-slate-50 text-slate-500 border-slate-200' },
@@ -206,7 +209,9 @@ const getModelFromSN = (sn: string, originalModel?: string) => {
 }
 
 export default function Dashboard() {
-  const { t } = useLang()
+  const { t, lang } = useLang()
+  // 레포트 인쇄 양식: 한국어 모드 → 한국어, 영어 모드 → 영어
+  const R = (en: string, ko: string) => (lang === 'ko' ? ko : en)
   const [isMounted, setIsMounted] = useState(false)
   const [session, setSession] = useState<any>(null)
   
@@ -2452,20 +2457,20 @@ const handleLogin = async (e: React.FormEvent) => {
             
             <div className="flex justify-between items-center mb-6 border-b pb-4 print:hidden">
               <div className="flex items-center gap-3">
-                <h3 className="text-xl font-black text-slate-800">📄 MEKICS Official Service Report</h3>
-                <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold">MSF-820-002-ENG (Rev.00)</span>
+                <h3 className="text-xl font-black text-slate-800">📄 {R("MEKICS Official Service Report", "MEKICS 서비스 레포트")}</h3>
+                <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold">{REPORT_FORM_NO[lang]}</span>
               </div>
               <div className="flex items-center gap-3">
-                <span className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${QA_STATUS[reportModalCase.qa_status || 'none'].cls}`}>{t(QA_STATUS[reportModalCase.qa_status || 'none'].label)}</span>
-                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingIntake(!isEditingIntake); setIsEditingReport(false) }} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-4 py-2 rounded-lg text-xs transition">
+                <span className={`px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap ${QA_STATUS[reportModalCase.qa_status || 'none'].cls}`}>{t(QA_STATUS[reportModalCase.qa_status || 'none'].label)}</span>
+                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingIntake(!isEditingIntake); setIsEditingReport(false) }} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs transition whitespace-nowrap">
                   {isEditingIntake ? t("접수 수정 취소") : t("✏️ 접수 내용 수정")}
                 </button>
-                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingReport(!isEditingReport); setIsEditingIntake(false) }} className="bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-4 py-2 rounded-lg text-xs transition">
+                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingReport(!isEditingReport); setIsEditingIntake(false) }} className="bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs transition whitespace-nowrap">
                   {isEditingReport ? t("수리 편집 취소") : t("🛠️ 수리/완료 내역 입력")}
                 </button>
-                <button onClick={() => window.print()} className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-5 py-2 rounded-lg text-xs transition shadow-md">
+                <button onClick={() => window.print()} className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3 py-2 rounded-lg text-xs transition shadow-md whitespace-nowrap">
                   
-                  {t("🖨️ 레포트 인쇄 / PDF 출력")}
+                  {t("🖨️ 인쇄 / PDF")}
                 </button>
                 <button onClick={() => { setSelectedReportCase(null); setIsEditingReport(false); setIsEditingIntake(false); }} className="text-slate-400 hover:text-slate-700 text-2xl font-bold ml-2">✖</button>
               </div>
@@ -2505,25 +2510,25 @@ const handleLogin = async (e: React.FormEvent) => {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("Reviewer / 검토자")}</label>
+                    <label className="block font-bold text-amber-900 mb-1">{t("검토자")}</label>
                     <input type="text" value={reportEditForm.reviewer} onChange={e=>setReportEditForm({...reportEditForm, reviewer: e.target.value})} className="w-full border rounded-lg p-2 font-bold" />
                   </div>
                   <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("Inspector / 최종검수자")}</label>
+                    <label className="block font-bold text-amber-900 mb-1">{t("최종검수자")}</label>
                     <input type="text" value={reportEditForm.inspector} onChange={e=>setReportEditForm({...reportEditForm, inspector: e.target.value})} className="w-full border rounded-lg p-2 font-bold" />
                   </div>
                   <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("Repair Period / 수리 기간")}</label>
+                    <label className="block font-bold text-amber-900 mb-1">{t("수리 기간")}</label>
                     <input type="text" placeholder={t("예: 2026.07.16 ~ 2026.08.10")} value={reportEditForm.repair_period} onChange={e=>setReportEditForm({...reportEditForm, repair_period: e.target.value})} className="w-full border rounded-lg p-2 font-mono" />
                   </div>
                   <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("Repair Cost / 수리비 (KRW)")}</label>
+                    <label className="block font-bold text-amber-900 mb-1">{t("수리비 (KRW)")}</label>
                     <input type="number" value={reportEditForm.repair_cost} onChange={e=>setReportEditForm({...reportEditForm, repair_cost: Number(e.target.value)})} className="w-full border rounded-lg p-2 font-bold" />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block font-bold text-amber-900 mb-1">{t("Cause Analysis / 고장 원인 분석")}</label>
+                  <label className="block font-bold text-amber-900 mb-1">{t("고장 원인 분석")}</label>
                   <textarea 
                     rows={3} 
                     placeholder={t("고장 원인을 상세히 기재하세요.")} 
@@ -2533,7 +2538,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-amber-900 mb-1">{t("Repair Information / 상세 조치 및 수리 내용 (Service Report 메인)")}</label>
+                  <label className="block font-bold text-amber-900 mb-1">{t("상세 조치 및 수리 내용")}</label>
                   <textarea 
                     rows={8} 
                     placeholder={t("- 조치 내용 (Action Taken):\n- 교체 부품 (Replaced Parts):\n- 소프트웨어 버전 (SW Version):\n- 최종 점검 내역 (Final Inspection):")} 
@@ -2642,50 +2647,50 @@ const handleLogin = async (e: React.FormEvent) => {
             <div className="p-8 border-2 border-slate-900 rounded-none bg-white text-slate-900 font-sans print:p-0 print:border-none">
               <div className="flex justify-between items-center border-b-2 border-slate-900 pb-4 mb-6">
                 <div>
-                  <img src="/MEKICS-Service-Portal/logo.png" alt="MEK Logo" className="h-8 w-auto mb-1 object-contain" />
+                  <img src="/MEKICS-Service-Portal/report-logo.png" onError={e => { const img = e.currentTarget; if (!img.src.endsWith('/logo.png')) img.src = '/MEKICS-Service-Portal/logo.png' }} alt="MEK Logo" className="h-8 w-auto mb-1 object-contain" />
                   <p className="text-[10px] font-bold tracking-wider uppercase text-slate-600">Intensive Care System</p>
                 </div>
-                <h2 className="text-2xl font-black tracking-wider text-slate-900">Service Report</h2>
+                <h2 className="text-2xl font-black tracking-wider text-slate-900">{R("Service Report", "서비스 레포트")}</h2>
               </div>
 
               <div className="mb-6">
                 <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0">
-                  Service request information
+                  {R("Service request information", "서비스 접수 정보")}
                 </h3>
                 <table className="w-full text-xs border-collapse border border-slate-900">
                   <tbody>
                     <tr className="border-b border-slate-900">
-                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">Serial No.</td>
+                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Serial No.", "시리얼 번호")}</td>
                       <td className="p-2 font-mono font-bold border-r border-slate-900">{reportModalCase.serial_number}</td>
-                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">Date</td>
+                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Date", "접수일")}</td>
                       <td className="p-2 font-mono">{reportModalCase.created_at?.slice(0, 10) || '-'}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Name of Hospital</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Name of Hospital", "병원명")}</td>
                       <td className="p-2 font-bold border-r border-slate-900">{reportModalCase.hospital_name || '-'}</td>
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Contact phone</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Contact phone", "연락처")}</td>
                       <td className="p-2 font-mono">{reportModalCase.contact_phone || '-'}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Contact person</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Contact person", "담당자")}</td>
                       <td className="p-2 border-r border-slate-900">{reportModalCase.contact_person || '-'}</td>
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">E-mail</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("E-mail", "이메일")}</td>
                       <td className="p-2 font-mono">{reportModalCase.email || '-'}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Product / Symptom</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Product / Symptom", "제품 / 증상")}</td>
                       <td colSpan={3} className="p-2">
-                        <strong>Product:</strong> {reportModalCase.product_model || '-'} / <strong>Symptom:</strong> {reportModalCase.symptom || reportModalCase.issue_description}
+                        <strong>{R("Product", "제품")}:</strong> {reportModalCase.product_model || '-'} / <strong>{R("Symptom", "증상")}:</strong> {reportModalCase.symptom || reportModalCase.issue_description}
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Problem description</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Problem description", "문제 상세")}</td>
                       <td colSpan={3} className="p-2 h-16 align-top">
                         {reportModalCase.problem_description || '-'}
                       </td>
                     </tr>
                     <tr>
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Remark</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Remark", "비고")}</td>
                       <td colSpan={3} className="p-2">{reportModalCase.remark || '-'}</td>
                     </tr>
                   </tbody>
@@ -2694,64 +2699,64 @@ const handleLogin = async (e: React.FormEvent) => {
 
               <div>
                 <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0">
-                  Service processing information
+                  {R("Service processing information", "서비스 처리 정보")}
                 </h3>
                 <table className="w-full text-xs border-collapse border border-slate-900">
                   <tbody>
                     <tr className="border-b border-slate-900">
-                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">Reviewer</td>
+                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Reviewer", "검토자")}</td>
                       <td className="p-2 font-bold border-r border-slate-900">{reportModalCase.reviewer || '-'}</td>
-                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">Reviewer date</td>
+                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Reviewer date", "검토일")}</td>
                       <td className="p-2 font-mono">{reportModalCase.created_at?.slice(0, 10) || '-'}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Classification</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Classification", "구분")}</td>
                       <td colSpan={3} className="p-2">
                         <div className="flex gap-6 items-center">
                           <label className="flex items-center gap-1">
                             <input type="checkbox" checked={reportModalCase.classification !== 'warranty in' && reportModalCase.classification !== 'ETC'} readOnly />
-                            <span>warranty out</span>
+                            <span>{R("warranty out", "유상 (Warranty Out)")}</span>
                           </label>
                           <label className="flex items-center gap-1">
                             <input type="checkbox" checked={reportModalCase.classification === 'warranty in'} readOnly />
-                            <span>warranty in</span>
+                            <span>{R("warranty in", "무상 (Warranty In)")}</span>
                           </label>
                           <label className="flex items-center gap-1">
                             <input type="checkbox" checked={reportModalCase.classification === 'ETC'} readOnly />
-                            <span>ETC</span>
+                            <span>{R("ETC", "기타")}</span>
                           </label>
                         </div>
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">MSM Code</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("MSM Code", "MSM 코드")}</td>
                       <td colSpan={3} className="p-2 font-mono font-bold text-blue-900">
                         
-                        {t("대표증상원인:")}{' '}{CAUSE_CLASSIFICATIONS.find(x => x.code === reportModalCase.cause_code)?.label || reportModalCase.cause_code || t("미분류")} [{reportModalCase.cause_code || 'X'}{t("] | 대표처리구분:")}{' '}{ACTION_CLASSIFICATIONS.find(x => x.code === reportModalCase.action_code)?.label || reportModalCase.action_code || t("미결정")} [{reportModalCase.action_code || 'PC00'}]
+                        {t("대표증상원인:")}{' '}{t(CAUSE_CLASSIFICATIONS.find(x => x.code === reportModalCase.cause_code)?.label || reportModalCase.cause_code || "미분류")} [{reportModalCase.cause_code || 'X'}{t("] | 대표처리구분:")}{' '}{t(ACTION_CLASSIFICATIONS.find(x => x.code === reportModalCase.action_code)?.label || reportModalCase.action_code || "미결정")} [{reportModalCase.action_code || 'PC00'}]
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Cause analysis</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Cause analysis", "원인 분석")}</td>
                       <td colSpan={3} className="p-2 font-medium">
                         {reportModalCase.cause_analysis || '-'}
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Repair information</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair information", "수리 내용")}</td>
                       <td colSpan={3} className="p-2 h-44 align-top whitespace-pre-line leading-relaxed">
                         {reportModalCase.repair_info || '-'}
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Repair period</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair period", "수리 기간")}</td>
                       <td className="p-2 font-mono border-r border-slate-900">{reportModalCase.repair_period || '-'}</td>
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Processing date</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Processing date", "처리일")}</td>
                       <td className="p-2 font-mono">{reportModalCase.processing_date || '-'}</td>
                     </tr>
                     <tr>
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Repair cost</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair cost", "수리비")}</td>
                       <td className="p-2 font-mono font-bold border-r border-slate-900">₩{Number(reportModalCase.repair_cost || 0).toLocaleString()}</td>
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Inspector</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Inspector", "최종검수자")}</td>
                       <td className="p-2 font-bold">{reportModalCase.inspector || '-'}</td>
                     </tr>
                   </tbody>
@@ -2760,36 +2765,36 @@ const handleLogin = async (e: React.FormEvent) => {
 
               <div className="mt-6">
                 <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0">
-                  Linked records / QA review
+                  {R("Linked records / QA review", "연계 이력 / 품질보증 검토")}
                 </h3>
                 <table className="w-full text-xs border-collapse border border-slate-900">
                   <tbody>
                     <tr className="border-b border-slate-900">
-                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">Linkage</td>
+                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Linkage", "연계 구분")}</td>
                       <td colSpan={3} className="p-2">
                         <div className="flex gap-6 items-center">
-                          <label className="flex items-center gap-1"><input type="checkbox" checked={!reportModalCase.link_complaint && !reportModalCase.link_mr} readOnly /><span>Simple case</span></label>
-                          <label className="flex items-center gap-1"><input type="checkbox" checked={!!reportModalCase.link_complaint} readOnly /><span>Customer complaint</span></label>
+                          <label className="flex items-center gap-1"><input type="checkbox" checked={!reportModalCase.link_complaint && !reportModalCase.link_mr} readOnly /><span>{R("Simple case", "단순건")}</span></label>
+                          <label className="flex items-center gap-1"><input type="checkbox" checked={!!reportModalCase.link_complaint} readOnly /><span>{R("Customer complaint", "고객불만")}</span></label>
                           <label className="flex items-center gap-1"><input type="checkbox" checked={!!reportModalCase.link_mr} readOnly /><span>MR</span></label>
                         </div>
                       </td>
                     </tr>
                     {reportModalCase.link_complaint && (
                       <tr className="border-b border-slate-900">
-                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">Complaint No.</td>
+                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Complaint No.", "고객불만 접수번호")}</td>
                         <td className="p-2 font-mono font-bold border-r border-slate-900 w-40">{reportModalCase.complaint_ref || '-'}</td>
                         <td colSpan={2} className="p-2 whitespace-pre-line">{reportModalCase.complaint_summary || '-'}</td>
                       </tr>
                     )}
                     {reportModalCase.link_mr && (
                       <tr className="border-b border-slate-900">
-                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">MR No.</td>
+                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("MR No.", "MR 번호")}</td>
                         <td className="p-2 font-mono font-bold border-r border-slate-900 w-40">{reportModalCase.mr_ref || '-'}</td>
                         <td colSpan={2} className="p-2 whitespace-pre-line">{reportModalCase.mr_summary || '-'}</td>
                       </tr>
                     )}
                     <tr>
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">QA comment</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("QA comment", "QA 의견")}</td>
                       <td colSpan={3} className="p-2 whitespace-pre-line">{reportModalCase.qa_comment || '-'}</td>
                     </tr>
                   </tbody>
@@ -2801,14 +2806,14 @@ const handleLogin = async (e: React.FormEvent) => {
                 <table className="text-[11px] border-collapse border border-slate-900 text-center">
                   <tbody>
                     <tr className="bg-slate-100 font-bold">
-                      <td className="border border-slate-900 px-6 py-1">Prepared</td>
-                      <td className="border border-slate-900 px-6 py-1">Reviewed</td>
-                      <td className="border border-slate-900 px-6 py-1">QA Approved</td>
+                      <td className="border border-slate-900 px-6 py-1">{R("Prepared", "작성")}</td>
+                      <td className="border border-slate-900 px-6 py-1">{R("Reviewed", "검토")}</td>
+                      <td className="border border-slate-900 px-6 py-1">{R("QA Approved", "품질보증 승인")}</td>
                     </tr>
                     <tr className="h-12">
                       <td className="border border-slate-900 px-3 font-bold">{reportModalCase.inspector || '-'}</td>
                       <td className="border border-slate-900 px-3 font-bold">{reportModalCase.reviewer || '-'}</td>
-                      <td className="border border-slate-900 px-3 font-bold">{reportModalCase.qa_status === 'approved' ? (reportModalCase.qa_reviewer || 'QA') : reportModalCase.qa_status === 'rejected' ? 'Rejected' : ''}</td>
+                      <td className="border border-slate-900 px-3 font-bold">{reportModalCase.qa_status === 'approved' ? (reportModalCase.qa_reviewer || 'QA') : reportModalCase.qa_status === 'rejected' ? R('Rejected', '반려') : ''}</td>
                     </tr>
                     <tr className="font-mono text-slate-600">
                       <td className="border border-slate-900 px-3 py-0.5">{reportModalCase.processing_date || '-'}</td>
@@ -2820,7 +2825,7 @@ const handleLogin = async (e: React.FormEvent) => {
               </div>
 
               <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono mt-6 pt-2 border-t border-slate-300">
-                <span>MSF-820-002-ENG (Rev.00)</span>
+                <span>{REPORT_FORM_NO[lang]}</span>
                 <span>1/1</span>
                 <span className="font-bold text-slate-800">MEKICS Co., Ltd.</span>
               </div>
