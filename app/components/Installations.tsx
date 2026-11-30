@@ -128,7 +128,7 @@ export function InstallEditorModal({ initial, defaultSn, dealers, myName, isAdmi
     const paths = files.map(f => f.path)
     if (!paths.length) return
     supabase.storage.from(BUCKET).createSignedUrls(paths, 3600).then(({ data }) => {
-      if (data) setUrls(Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path as string, x.signedUrl])))
+      if (data) setUrls(Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path as string, x.signedUrl as string])))
     })
   }, [files])
 
