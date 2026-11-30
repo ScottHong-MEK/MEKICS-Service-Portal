@@ -307,6 +307,7 @@ export default function Dashboard() {
   // ✏️ 레포트 양식에서 직접 수정
   const [editMode, setEditMode] = useState(false)
   const [ef, setEf] = useState<any>({})
+  const [efOrig, setEfOrig] = useState<any>({})   // 수정 전 값 (변경 여부 비교용)
   // 📎 고객불만 / MR 문서 + 연계
   const [linkedDocs, setLinkedDocs] = useState<LinkedDoc[]>([])
   const [linkCounts, setLinkCounts] = useState<Record<string, number>>({})
@@ -673,7 +674,9 @@ const handleLogin = async (e: React.FormEvent) => {
     if (!reportModalCase) return
     if (reportModalCase.qa_status === 'approved') return alert(t("품질보증그룹 승인이 끝난 이력은 수정할 수 없습니다. QA에 승인 취소를 요청하세요."))
     if (!String(ef.symptom || '').trim()) return alert(t("증상을 입력해 주세요."))
-    if (submit && !confirm(t("수리 완료로 저장하고 품질보증그룹에 결재를 상신하시겠습니까?"))) return
+    if (!submit && changedEfKeys.length === 0) return alert(t("변경된 내용이 없습니다."))
+    const changes = changedEfKeys.length ? `\n\n${t("변경된 항목")}:\n${changeList()}` : ''
+    if (!confirm((submit ? t("수리 완료로 저장하고 품질보증그룹에 결재를 상신하시겠습니까?") : t("변경된 내용을 저장하시겠습니까?")) + changes)) return
     const patch: any = {
       hospital_name: ef.hospital_name, contact_person: ef.contact_person, contact_phone: ef.contact_phone, email: ef.email,
       symptom: ef.symptom, issue_description: ef.symptom, problem_description: ef.problem_description, remark: ef.remark,
@@ -715,7 +718,30 @@ const handleLogin = async (e: React.FormEvent) => {
     if (error) return alert(`${t("연계 해제 실패")}: ${error.message}`)
     refreshOpenCase(reportModalCase.id); loadAllData()
   }
+  // ⚠️ 저장되지 않은 변경 확인
+  const changedEfKeys = Object.keys(ef).filter(k => String(ef[k] ?? '') !== String(efOrig[k] ?? ''))
+  const isDirty = editMode && changedEfKeys.length > 0
+  const changeList = () => changedEfKeys.map(k => `- ${t(FIELD_LABELS[k] || k)}`).join('\n')
+  // 나가기 전 확인: 변경 내용이 있으면 물어봄
+  const confirmLeave = (msg?: string) => !isDirty || confirm(`${msg || t("저장되지 않은 변경 내용이 있습니다.")}\n\n${changeList()}\n\n${t("저장하지 않고 나가시겠습니까?")}`)
+  const closeReport = () => {
+    if (!confirmLeave()) return
+    setSelectedReportCase(null); setEditMode(false); setReportWide(false)
+  }
+  const cancelEdit = () => {
+    if (isDirty && !confirm(`${t("변경한 내용을 취소하시겠습니까?")}\n\n${changeList()}`)) return
+    if (reportModalCase) openReport(reportModalCase)
+  }
+  // 브라우저 창 닫기 / 새로고침 시 경고
+  useEffect(() => {
+    if (!isDirty) return
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', h)
+    return () => window.removeEventListener('beforeunload', h)
+  }, [isDirty])
+
   const openCaseById = async (caseId: string) => {
+    if (!confirmLeave()) return
     setDocViewer(null)
     const found = allServiceCases.find(c => c.id === caseId)
     if (found) return openReport(found)
@@ -729,13 +755,15 @@ const handleLogin = async (e: React.FormEvent) => {
     setReportEditForm({ reviewer: sc.reviewer||myName, reviewer_date: sc.created_at?.slice(0,10)||new Date().toISOString().slice(0,10), classification: sc.classification||'warranty in', cause_code: sc.cause_code||'X', action_code: sc.action_code||'PC00', cause_analysis: sc.cause_analysis||'', repair_info: sc.repair_info||'', repair_period: sc.repair_period||'', repair_cost: sc.repair_cost||0, inspector: sc.inspector||myName, processing_date: sc.processing_date||new Date().toISOString().slice(0,10) })
     setQaForm({ ...linkFromCase(sc), qa_comment: sc.qa_comment || '' })
     setEditMode(false)
-    setEf({
+    const efInit = {
       hospital_name: sc.hospital_name || '', contact_person: sc.contact_person || '', contact_phone: sc.contact_phone || '', email: sc.email || '',
       symptom: sc.symptom || sc.issue_description || '', problem_description: sc.problem_description || '', remark: sc.remark || '',
       reviewer: sc.reviewer || myName, classification: sc.classification || 'warranty in', cause_code: sc.cause_code || 'X', action_code: sc.action_code || 'PC00',
       cause_analysis: sc.cause_analysis || '', repair_info: sc.repair_info || '', repair_period: sc.repair_period || '',
       processing_date: sc.processing_date || new Date().toISOString().slice(0, 10), repair_cost: sc.repair_cost || 0, inspector: sc.inspector || myName,
-    })
+    }
+    setEf(efInit)
+    setEfOrig(efInit)
     loadCaseDocs(sc.id)
     loadCaseHistory(sc.id)
     loadSigCards([sc.created_by, sc.updated_by, sc.qa_submitted_by, sc.qa_checked_by, sc.qa_reviewed_by])
@@ -745,15 +773,32 @@ const handleLogin = async (e: React.FormEvent) => {
   const handleQaDecision = async (decision: 'reviewed' | 'approved' | 'rejected' | 'pending') => {
     if (!reportModalCase || !isQaApprover) return
     if ((decision === 'approved' || decision === 'pending') && !isFinalApprover) return alert(t("최종 승인은 그룹장/팀장(최종 승인 권한)만 할 수 있습니다."))
-    if (decision === 'rejected' && !qaForm.qa_comment.trim()) return alert(t("반려 사유를 입력해 주세요."))
-    const msg = decision === 'approved' ? t("최종 승인하시겠습니까? 승인 후에는 잠기고, 레포트 '승인' 칸에 서명이 들어갑니다.")
+    if (isDirty) return alert(t("저장되지 않은 변경 내용이 있습니다. 먼저 저장한 뒤 결재해 주세요."))
+    let comment = qaForm.qa_comment.trim()
+    if (decision === 'rejected' && !comment) {
+      comment = (prompt(t("반려 사유를 입력해 주세요.")) || '').trim()
+      if (!comment) return
+    }
+    const st = reportModalCase.qa_status || 'none'
+    // 아직 상신 전(미상신/반려)인 건: 결재권자가 상신과 동시에 결재
+    const needSubmit = (decision === 'approved' || decision === 'reviewed') && (st === 'none' || st === 'rejected')
+    if (needSubmit) {
+      const q = decision === 'approved' ? t("아직 결재 상신 전입니다. 상신과 동시에 최종 승인하시겠습니까?") : t("아직 결재 상신 전입니다. 상신과 동시에 검토 완료 처리하시겠습니까?")
+      if (!confirm(q)) return
+      setQaSaving(true)
+      const { error: subErr } = await supabase.from('service_cases').update({ qa_status: 'pending' }).eq('id', reportModalCase.id)
+      if (subErr) { setQaSaving(false); return alert(`${t("결재 처리 실패")}: ${subErr.message}`) }
+    } else if (decision !== 'pending' && !canActOn(st) && decision !== 'rejected') {
+      return alert(st === 'reviewed' ? t("검토 완료 — 그룹장/팀장 최종 승인 대기") : t("결재할 단계가 아닙니다."))
+    }
+    const msg = needSubmit ? '' : decision === 'approved' ? t("최종 승인하시겠습니까? 승인 후에는 잠기고, 레포트 '승인' 칸에 서명이 들어갑니다.")
       : decision === 'reviewed' ? t("검토 완료 처리하시겠습니까? 레포트 '검토' 칸에 서명이 들어갑니다.")
       : decision === 'rejected' ? t("이 서비스 이력을 반려하시겠습니까?") : t("승인을 취소하고 결재 대기로 되돌리시겠습니까?")
-    if (!confirm(msg)) return
+    if (msg && !confirm(msg)) return
     setQaSaving(true)
     const { data: saved, error } = await supabase.from('service_cases').update({
       qa_status: decision,
-      qa_comment: qaForm.qa_comment.trim() || null,
+      qa_comment: comment || null,
     }).eq('id', reportModalCase.id).select().maybeSingle()
     setQaSaving(false)
     if (error) return alert(`${t("결재 처리 실패")}: ${error.message}`)
@@ -2496,18 +2541,20 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="flex flex-wrap items-center gap-3">
                 <h3 className="text-xl font-black text-slate-800 whitespace-nowrap">📄 {R("MEKICS Official Service Report", "MEKICS 서비스 레포트")}</h3>
                 <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold whitespace-nowrap">{REPORT_FORM_NO[lang]}</span>
-                <button onClick={() => { setSelectedReportCase(null); setEditMode(false); setReportWide(false); }} className="ml-auto flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
+                <button onClick={closeReport} className="ml-auto flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
               </div>
               <div className="flex items-center gap-3">
                 {/* ✅ 결재 버튼 (권한 있는 계정만) */}
-                {isQaApprover && canActOn(reportModalCase.qa_status) && (
+                {isQaApprover && (reportModalCase.qa_status === 'approved' ? (
+                  isFinalApprover && <button disabled={qaSaving} onClick={() => handleQaDecision('pending')} className="bg-white border border-slate-300 hover:bg-slate-100 font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("승인 취소 (재검토)")}</button>
+                ) : (
                   <>
-                    <button disabled={qaSaving} onClick={() => handleQaDecision('rejected')} className="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("반려")}</button>
+                    <button disabled={qaSaving || !canActOn(reportModalCase.qa_status)} title={!canActOn(reportModalCase.qa_status) ? t("결재 대기 상태에서만 반려할 수 있습니다.") : ''} onClick={() => handleQaDecision('rejected')} className="bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("반려")}</button>
                     {isFinalApprover
-                      ? <button disabled={qaSaving} onClick={() => handleQaDecision('approved')} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("✅ 최종 승인")}</button>
-                      : <button disabled={qaSaving} onClick={() => handleQaDecision('reviewed')} className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("☑️ 검토 완료")}</button>}
+                      ? <button disabled={qaSaving} onClick={() => handleQaDecision('approved')} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("✅ 결재 승인")}</button>
+                      : <button disabled={qaSaving || reportModalCase.qa_status === 'reviewed'} title={reportModalCase.qa_status === 'reviewed' ? t("검토 완료 — 그룹장/팀장 최종 승인 대기") : ''} onClick={() => handleQaDecision('reviewed')} className="bg-sky-600 hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("☑️ 검토 완료")}</button>}
                   </>
-                )}
+                ))}
                 <span className={`px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap ${QA_STATUS[reportModalCase.qa_status || 'none'].cls}`}>{t(QA_STATUS[reportModalCase.qa_status || 'none'].label)}</span>
                 {!editMode && (
                   <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => setEditMode(true)} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs transition whitespace-nowrap">
@@ -2533,8 +2580,11 @@ const handleLogin = async (e: React.FormEvent) => {
             {editMode && (
               <div className="sticky top-0 z-20 -mx-2 mb-4 bg-blue-600 text-white rounded-xl px-4 py-3 flex flex-wrap items-center gap-2 shadow-lg print:hidden">
                 <span className="font-bold text-sm">{t("✏️ 편집 중 — 레포트의 파란 칸을 직접 수정하세요")}</span>
+                {isDirty
+                  ? <span className="bg-amber-400 text-slate-900 text-[11px] font-black px-2 py-0.5 rounded">● {t("저장 안 됨")} {changedEfKeys.length}{t("건")}</span>
+                  : <span className="text-[11px] text-blue-100">{t("변경 없음")}</span>}
                 <div className="ml-auto flex gap-2">
-                  <button onClick={() => openReport(reportModalCase)} className="bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg text-xs font-bold">{t("취소")}</button>
+                  <button onClick={cancelEdit} className="bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg text-xs font-bold">{t("취소")}</button>
                   <button onClick={() => handleSaveReport(false)} className="bg-white text-blue-700 hover:bg-blue-50 px-4 py-1.5 rounded-lg text-xs font-black">{t("💾 저장")}</button>
                   <button onClick={() => handleSaveReport(true)} className="bg-amber-400 text-slate-900 hover:bg-amber-300 px-4 py-1.5 rounded-lg text-xs font-black">
                     {reportModalCase.qa_status === 'rejected' ? t("💾 저장 + 결재 재상신") : t("💾 저장 + 수리 완료 · 결재 상신")}
@@ -2573,7 +2623,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <>
                       <button disabled={qaSaving} onClick={() => handleQaDecision('rejected')} className="bg-rose-600 hover:bg-rose-700 text-white font-bold px-5 py-2 rounded-lg text-xs shadow">{t("반려")}</button>
                       {isFinalApprover
-                        ? <button disabled={qaSaving} onClick={() => handleQaDecision('approved')} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2 rounded-lg text-xs shadow">{t("✅ 최종 승인")}</button>
+                        ? <button disabled={qaSaving} onClick={() => handleQaDecision('approved')} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2 rounded-lg text-xs shadow">{t("✅ 결재 승인")}</button>
                         : <button disabled={qaSaving} onClick={() => handleQaDecision('reviewed')} className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-6 py-2 rounded-lg text-xs shadow">{t("☑️ 검토 완료")}</button>}
                     </>
                   ) : (
