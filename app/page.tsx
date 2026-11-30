@@ -8,6 +8,7 @@ import { fetchAll, chunk } from './lib/fetchAll'
 import { uploadCaseMedia, isVideoUrl, storagePathFromUrl, MEDIA_BUCKET, MAX_VIDEO_MB, MAX_IMAGE_MB, isStorageUrl, isDriveUrl, drivePreviewUrl, isValidLink } from './lib/media'
 import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
+import { MrFormModal } from './components/MrForm'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -293,6 +294,8 @@ export default function Dashboard() {
   const [myName, setMyName] = useState('')
   const [myLevel, setMyLevel] = useState<'none' | 'review' | 'final'>('none')
   const [myPosition, setMyPosition] = useState('')
+  const [myDept, setMyDept] = useState('')
+  const [mrDoc, setMrDoc] = useState<LinkedDoc | null>(null)   // 📝 MR 웹 양식
   const isQaApprover = myLevel === 'review' || myLevel === 'final'   // 결재 권한 (관리자 설정에서 계정별 지정)
   const isFinalApprover = myLevel === 'final'                        // 최종 승인 (그룹장 / 팀장)
   // 결재 가능한 상태: 팀원 = 결재 대기, 그룹장/팀장 = 결재 대기 + 검토 완료
@@ -496,6 +499,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setMyRole(me?.role ?? null)
       setMyLevel((me?.approval_level as any) || 'none')
       setMyPosition(me?.position || '')
+      setMyDept(me?.department || '')
       setMyName(me?.full_name || user.email || '')
       // 수정자 이름 표시용 (본사 계정은 전체 프로필 조회 가능)
       const { data: profs } = await supabase.from('profiles').select('user_id, full_name, email')
@@ -780,6 +784,20 @@ const handleLogin = async (e: React.FormEvent) => {
     window.addEventListener('beforeunload', h)
     return () => window.removeEventListener('beforeunload', h)
   }, [isDirty])
+
+  // 📝 새 MR 작성 (번호 자동: MR-연도-순번, 양식에서 수정 가능)
+  const createMr = async () => {
+    const y = new Date().getFullYear()
+    const nums = linkedDocs.filter(d => d.doc_type === 'mr').map(d => d.doc_no.match(new RegExp(`^MR-${y}-(\\d+)$`))?.[1]).filter(Boolean).map(Number)
+    const no = `MR-${y}-${String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, '0')}`
+    const { data, error } = await supabase.from('linked_docs').insert([{
+      doc_type: 'mr', doc_no: no, title: t('새 MR'), status: '작성중', doc_date: new Date().toISOString().slice(0, 10),
+      form: { writer_name: myName, writer_dept: myDept, write_date: new Date().toISOString().slice(0, 10), title: '' },
+    }]).select().single()
+    if (error) return alert(`${t("저장 실패")}: ${error.message}`)
+    await loadAllData()
+    setMrDoc(data as LinkedDoc)
+  }
 
   const openCaseById = async (caseId: string) => {
     if (!confirmLeave()) return
@@ -2032,7 +2050,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
           {/* 서비스 현황 */}
           {activeTab === 'links' && (
-            <DocsTab docs={linkedDocs} linkCounts={linkCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} />
+            <DocsTab docs={linkedDocs} linkCounts={linkCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} onCreateMr={createMr} />
           )}
 
           {activeTab === 'service' && (
@@ -2973,7 +2991,13 @@ const handleLogin = async (e: React.FormEvent) => {
       {docViewer && (
         <DocViewerModal doc={docViewer} onClose={() => setDocViewer(null)}
           onEdit={() => { setDocEditor({ initial: docViewer, target: 'none' }); setDocViewer(null) }}
-          onOpenCase={openCaseById} />
+          onOpenCase={openCaseById}
+          onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }} />
+      )}
+      {mrDoc && (
+        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }}
+          onClose={() => { setMrDoc(null); loadAllData() }}
+          onSaved={() => loadAllData()} />
       )}
       {docEditor && (
         <DocEditorModal initial={docEditor.initial} onClose={() => setDocEditor(null)}
