@@ -416,4 +416,9 @@ export const en: Record<string, string> = {
   "건 일괄 반려 — 반려 사유를 입력하세요": " cases to reject — enter a reason",
   "건 승인 완료": " approved",
   "건 반려 완료": " rejected",
+  "고장 원인 분석": "Cause analysis",
+  "상세 조치 및 수리 내용": "Repair details (main body of the report)",
+  "수리비 (KRW)": "Repair cost (KRW)",
+  "최종검수자": "Inspector",
+  "🖨️ 인쇄 / PDF": "\ud83d\udda8\ufe0f Print / PDF",
 }
