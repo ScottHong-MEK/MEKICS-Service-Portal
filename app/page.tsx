@@ -10,6 +10,7 @@ import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { MrFormModal, isTempMrNo } from './components/MrForm'
 import { CommentThread } from './components/Comments'
+import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -227,7 +228,9 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'service' | 'links' | 'warranty' | 'downloads'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'service' | 'links' | 'install' | 'warranty' | 'downloads'>('home')
+  const [installEditor, setInstallEditor] = useState<{ initial?: Installation | null; sn?: string } | null>(null)
+  const [installReload, setInstallReload] = useState(0)
 
   const [equipments, setEquipments] = useState<any[]>([])
   const [allServiceCases, setAllServiceCases] = useState<any[]>([])
@@ -281,7 +284,7 @@ export default function Dashboard() {
   const [showNewServiceModal, setShowNewServiceModal] = useState(false)
   const [newServiceSn, setNewServiceSn] = useState('')
   const [autoFetchedInfo, setAutoFetchedInfo] = useState<{
-    hospital_name: string; product_model: string; isWarrantyIn: boolean; sales_date?: string; shipment_date?: string; dealer_code?: string | null
+    hospital_name: string; product_model: string; isWarrantyIn: boolean; sales_date?: string; shipment_date?: string; dealer_code?: string | null; warranty_end?: string; warranty_basis?: 'install' | 'shipment' | 'manufacture'
   }>({ hospital_name: '', product_model: '', isWarrantyIn: true })
 
   const [serviceForm, setServiceForm] = useState({
@@ -606,21 +609,19 @@ const handleLogin = async (e: React.FormEvent) => {
     const { data: eq } = await supabase.from('equipments').select('*').eq('serial_number', cleanSn).maybeSingle()
     const { data: sales } = await supabase.from('sales_records').select('*').eq('serial_number', cleanSn).maybeSingle()
 
-    const hospital = sales?.customer_name || ''
+    const { data: inst } = await supabase.from('installations').select('*').eq('serial_number', cleanSn).order('install_date', { ascending: false, nullsFirst: false }).limit(1).maybeSingle()
+
+    const hospital = inst?.hospital_name || sales?.customer_name || ''
     const model = getModelFromSN(cleanSn, eq?.model_name)
-    
-    const refDateStr = sales?.sales_date || eq?.shipment_date || eq?.manufacture_date
-    let isWarrantyIn = true
-    if (refDateStr) {
-      const refDate = new Date(refDateStr)
-      const now = new Date()
-      const diffYears = (now.getTime() - refDate.getTime()) / (1000 * 60 * 60 * 24 * 365)
-      if (diffYears > 2) isWarrantyIn = false
-    }
+
+    // 보증: 설치확인서 설치일 → 출고일(없으면 매출일) → 제조일, 기본 2년
+    const w = warrantyOf(eq ? { ...eq, shipment_date: eq.shipment_date || sales?.sales_date } : (sales?.sales_date ? { shipment_date: sales.sales_date } : null), inst as Installation | null)
+    const isWarrantyIn = w ? w.active : true
 
     setAutoFetchedInfo({
       hospital_name: hospital, product_model: model, isWarrantyIn: isWarrantyIn,
-      sales_date: sales?.sales_date, shipment_date: eq?.shipment_date, dealer_code: eq?.dealer_code ?? null
+      sales_date: sales?.sales_date, shipment_date: eq?.shipment_date, dealer_code: eq?.dealer_code ?? null,
+      warranty_end: w?.end, warranty_basis: w?.basis
     })
 
     setServiceForm(prev => ({
@@ -782,7 +783,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
   // 대리점 계정이 본사 전용 화면에 있으면 서비스 현황으로
   useEffect(() => {
-    if (isDealer && ['home', 'production', 'sales', 'links'].includes(activeTab)) setActiveTab('service')
+    if (isDealer && ['home', 'production', 'sales', 'links', 'install'].includes(activeTab)) setActiveTab('service')
   }, [isDealer, activeTab])
 
   // 🔎 서비스 목록: QA 결재 필터 + 검색어
@@ -1025,7 +1026,7 @@ const handleLogin = async (e: React.FormEvent) => {
     eq.model_name = getModelFromSN(eq.serial_number, eq.model_name)
 
     const [installRes, warrantyRes, serviceRes, salesRes] = await Promise.all([
-      supabase.from('installations').select('*').eq('serial_number', query).maybeSingle(),
+      supabase.from('installations').select('*').eq('serial_number', query).order('install_date', { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
       supabase.from('warranties').select('*').eq('serial_number', query).maybeSingle(),
       supabase.from('service_cases').select('*').eq('serial_number', query).order('id', { ascending: false }),
       supabase.from('sales_records').select('*').eq('serial_number', query).order('sales_date', { ascending: true }).limit(1).maybeSingle()
@@ -1438,7 +1439,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
   }
 
   return (
@@ -1481,6 +1482,7 @@ const handleLogin = async (e: React.FormEvent) => {
           {!isDealer && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출이력조회")}</button>)}
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
           {!isDealer && (<button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>)}
+          {!isDealer && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
           <button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
         </nav>
@@ -1794,7 +1796,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <button onClick={() => window.print()} className="bg-slate-800 hover:bg-slate-900 text-white text-xs px-4 py-2 rounded-lg font-bold transition print:hidden shadow-sm">{t("📄 PDF 출력")}</button>
                   </div>
 
-                  <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <div className="p-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-sm space-y-3">
                       <h4 className="font-extrabold text-slate-800 border-b pb-3 flex items-center gap-2">{t("🏭 제조 스펙")}</h4>
                       <p><span className="text-slate-500 w-20 inline-block">{t("품목:")}</span> <span className="font-bold text-slate-800">{searchResult.equipment.item_name || '-'}</span></p>
@@ -1810,6 +1812,25 @@ const handleLogin = async (e: React.FormEvent) => {
                       <p><span className="text-slate-500 w-20 inline-block">{t("판매금액:")}</span> <span className="font-black text-emerald-600">₩{Number(searchResult.sales?.amount || 0).toLocaleString()}</span></p>
                       <p><span className="text-slate-500 w-20 inline-block">{t("매출구분:")}</span> <span className="font-bold text-slate-800">{searchResult.sales?.item_type || t("제품")} ({searchResult.sales?.market_type || t("국내")})</span></p>
                     </div>
+                    {(() => {
+                      const inst = searchResult.installation as Installation | null
+                      const w = warrantyOf({ ...searchResult.equipment, shipment_date: searchResult.equipment.shipment_date || searchResult.sales?.sales_date }, inst)
+                      return (
+                        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-sm space-y-3 flex flex-col">
+                          <h4 className="font-extrabold text-slate-800 border-b pb-3 flex items-center gap-2">{t("🛡️ 보증 / 설치")}</h4>
+                          <div className="flex items-center gap-2 flex-wrap"><WarrantyBadge w={w} />{w && <span className="text-[11px] text-slate-500">{t(BASIS_LABEL[w.basis])}</span>}</div>
+                          {w && <p><span className="text-slate-500 w-20 inline-block">{t("보증 기간:")}</span> <span className="font-bold text-slate-800 font-mono text-xs">{w.start} ~ {w.end}</span></p>}
+                          <p><span className="text-slate-500 w-20 inline-block">{t("설치일:")}</span> <span className="font-bold text-slate-800">{inst?.install_date || t("미등록")}</span></p>
+                          <p><span className="text-slate-500 w-20 inline-block">{t("설치 병원:")}</span> <span className="font-bold text-slate-800">{inst?.hospital_name || '-'}</span></p>
+                          {!isDealer && (
+                            <button onClick={() => setInstallEditor(inst ? { initial: inst } : { sn: searchResult.equipment.serial_number })}
+                              className="mt-auto w-full border border-blue-300 text-blue-700 hover:bg-blue-50 text-sm font-bold py-2.5 rounded-xl transition print:hidden">
+                              {inst ? t("🧾 설치확인서 보기 / 수정") : t("🧾 설치확인서 등록")}
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })()}
                     <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-sm flex flex-col justify-between">
                       <div>
                         <h4 className="font-extrabold text-slate-800 border-b pb-3 mb-3 flex items-center gap-2">{t("🛠️ A/S 현황")}</h4>
@@ -2089,6 +2110,11 @@ const handleLogin = async (e: React.FormEvent) => {
           )}
 
           {/* 서비스 현황 */}
+          {activeTab === 'install' && (
+            <InstallationsTab dealers={dealers} myName={myName} isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames}
+              reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
+          )}
+
           {activeTab === 'links' && (
             <DocsTab docs={linkedDocs} linkCounts={linkCounts} commentCounts={commentCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} onCreateMr={createMr} />
           )}
@@ -2529,6 +2555,9 @@ const handleLogin = async (e: React.FormEvent) => {
                         {autoFetchedInfo.isWarrantyIn ? t("✓ Warranty In (무상보증 이내)") : t("✕ Warranty Out (보증기간 경과/유상)")}
                       </span>
                     </div>
+                    {autoFetchedInfo.warranty_end && (
+                      <div className="col-span-2 text-[11px] text-slate-500 text-right">~{autoFetchedInfo.warranty_end} · {t(BASIS_LABEL[autoFetchedInfo.warranty_basis || 'shipment'])}</div>
+                    )}
                   </div>
                 )}
               </div>
@@ -3039,6 +3068,12 @@ const handleLogin = async (e: React.FormEvent) => {
           onEdit={() => { setDocEditor({ initial: docViewer, target: 'none' }); setDocViewer(null) }}
           onOpenCase={openCaseById} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
           onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }} />
+      )}
+      {installEditor && (
+        <InstallEditorModal initial={installEditor.initial} defaultSn={installEditor.sn} dealers={dealers} myName={myName}
+          isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames}
+          onClose={() => setInstallEditor(null)}
+          onSaved={() => { const sn = installEditor.initial?.serial_number || installEditor.sn; setInstallEditor(null); setInstallReload(k => k + 1); if (sn && searchResult) handleSearch(undefined, sn) }} />
       )}
       {mrDoc && (
         <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
