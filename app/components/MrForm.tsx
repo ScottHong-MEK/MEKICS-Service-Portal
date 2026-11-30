@@ -45,14 +45,20 @@ type SignSlot = 'prepared' | 'reviewed' | 'approved' | 'dev_lead' | 'dev_head'
 const SLOT_LABEL: Record<SignSlot, string> = { prepared: '작성', reviewed: '검토', approved: '승인', dev_lead: '개발 팀장', dev_head: '개발 본부장' }
 const PART1_KEYS = ['writer_name', 'writer_dept', 'write_date', 'title', 'model', 'part_name', 'req_types', 'priority', 'content', 'request', 'attachments_note']
 
+// 품질보증이 번호를 부여하기 전 임시 번호
+export const isTempMrNo = (no?: string) => !no || no.includes('임시')
+
 const dot = (d?: string) => (d ? d.replace(/-/g, '.') : '')
 const sd = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }).replace(/\.\s*$/, '').replace(/\.\s/g, '/') : '')
 
-export function MrFormModal({ doc, me, onClose, onSaved }: {
+export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, userNames = [] }: {
   doc: LinkedDoc & { form?: any }
   me: { name: string; department?: string | null }
   onClose: () => void
   onSaved: (d: LinkedDoc) => void
+  canAssignNo?: boolean          // 품질보증그룹: MR 번호 부여/수정
+  nextNo?: string                // 다음 번호 제안 (MR-연도-순번)
+  userNames?: string[]           // 접수 담당자 입력 도우미
 }) {
   const { t } = useLang()
   const initForm = () => {
@@ -109,12 +115,13 @@ export function MrFormModal({ doc, me, onClose, onSaved }: {
 
   const save = async () => {
     if (!dirty) return alert(t('변경된 내용이 없습니다.'))
-    if (!head.doc_no.trim() || !String(form.title || '').trim()) return alert(t('MR 번호와 TITLE을 입력해 주세요.'))
+    if (!String(form.title || '').trim()) return alert(t('TITLE을 입력해 주세요.'))
+    if (canAssignNo && !head.doc_no.trim()) return alert(t('MR 번호를 입력해 주세요.'))
     if (!confirm(t('변경된 내용을 저장하시겠습니까?'))) return
     setBusy(true)
     const { signs: _s, ...body } = form
     const { data, error } = await supabase.from('linked_docs').update({
-      form: body, doc_no: head.doc_no.trim(), status: head.status,
+      form: body, status: head.status, ...(canAssignNo ? { doc_no: head.doc_no.trim() } : {}),
       title: String(form.title).trim(), summary: form.content || null, doc_date: form.write_date || null,
     }).eq('id', doc.id).select().single()
     setBusy(false)
@@ -124,6 +131,26 @@ export function MrFormModal({ doc, me, onClose, onSaved }: {
     const nh = { doc_no: (data as any).doc_no, status: (data as any).status || '' }
     setHead(nh); setHeadOrig(nh)
     setEdit(false)
+    onSaved(data as LinkedDoc)
+  }
+
+  // 🔢 MR 번호 부여 (품질보증) — 접수자/접수일이 비어 있으면 함께 기록
+  const assignNo = async () => {
+    if (dirty) return alert(t('저장되지 않은 변경 내용이 있습니다. 먼저 저장해 주세요.'))
+    const no = (prompt(t('부여할 MR 번호를 입력하세요'), isTempMrNo(head.doc_no) ? (nextNo || '') : head.doc_no) || '').trim()
+    if (!no || no === head.doc_no) return
+    const { signs: _s, ...body } = form
+    const today = new Date().toISOString().slice(0, 10)
+    const nb = { ...body, receiver_name: body.receiver_name || me.name, receiver_dept: body.receiver_dept || me.department || '', receive_date: body.receive_date || today }
+    setBusy(true)
+    const { data, error } = await supabase.from('linked_docs').update({ doc_no: no, form: nb }).eq('id', doc.id).select().single()
+    setBusy(false)
+    if (error) return alert(`${t('저장 실패')}: ${/duplicate|unique/i.test(error.message) ? t('이미 등록된 번호입니다.') : error.message}`)
+    const nf = { ...(data as any).form }
+    setForm(nf); setOrig(nf)
+    const nh = { ...head, doc_no: (data as any).doc_no }
+    setHead(nh); setHeadOrig(nh)
+    alert(`${t('MR 번호가 부여되었습니다')}: ${no}`)
     onSaved(data as LinkedDoc)
   }
 
@@ -200,9 +227,12 @@ export function MrFormModal({ doc, me, onClose, onSaved }: {
       {/* 상단 도구 막대 */}
       <div className={`sticky top-0 z-10 px-4 py-2.5 flex flex-wrap items-center gap-2 shadow print:hidden ${edit ? 'bg-blue-600 text-white' : 'bg-white text-slate-800'}`}>
         <span className="font-black">📝 MR</span>
-        {edit
-          ? <input value={head.doc_no} onChange={e => setHead({ ...head, doc_no: e.target.value })} className="text-slate-900 rounded px-2 py-1 text-sm font-mono w-44" />
-          : <span className="font-mono font-bold">{head.doc_no}</span>}
+        {edit && canAssignNo
+          ? <input value={head.doc_no} onChange={e => setHead({ ...head, doc_no: e.target.value })} className="text-slate-900 rounded px-2 py-1 text-sm font-mono w-44" title={t('MR 번호 (품질보증 부여)')} />
+          : <span className="font-mono font-bold">{isTempMrNo(head.doc_no) ? t('MR 번호: 품질보증 부여 예정') : head.doc_no}</span>}
+        {canAssignNo && !edit && (
+          <button onClick={assignNo} disabled={busy} className="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg text-xs font-bold">{isTempMrNo(head.doc_no) ? t('🔢 MR 번호 부여') : t('🔢 번호 수정')}</button>
+        )}
         <select value={head.status} disabled={!edit} onChange={e => setHead({ ...head, status: e.target.value })} className="text-slate-900 rounded px-2 py-1 text-xs font-bold border border-slate-300">
           {MR_STATUSES.map(s => <option key={s} value={s}>{t(s)}</option>)}
         </select>
@@ -238,7 +268,7 @@ export function MrFormModal({ doc, me, onClose, onSaved }: {
               </tbody>
             </table>
           </div>
-          <p className="mt-1 font-bold border-b border-slate-800 inline-block pr-16">MR No : {head.doc_no}</p>
+          <p className="mt-1 font-bold border-b border-slate-800 inline-block pr-16">MR No : {isTempMrNo(head.doc_no) ? 'MR-' : head.doc_no}</p>
 
           <p className="mt-2 font-bold">1. {t('의뢰부서 작성 란')}</p>
           <table className="w-full border-collapse">
@@ -264,7 +294,9 @@ export function MrFormModal({ doc, me, onClose, onSaved }: {
           <p className="mt-3 font-bold">2. {t('검토부서 작성')}</p>
           <table className="w-full border-collapse">
             <tbody>
-              <tr><td className={`${th} w-[22mm]`}>{t('접수자')}</td><td className={`${td} text-center`}>{txt('receiver_name')}</td><td className={`${th} w-[22mm]`}>{t('소속부서')}</td><td className={`${td} text-center`}>{txt('receiver_dept')}</td><td className={`${th} w-[22mm]`}>{t('접수일')}</td><td className={`${td} text-center w-[30mm]`}>{date('receive_date')}</td></tr>
+              <tr><td className={`${th} w-[22mm]`}>{t('접수자')}</td><td className={`${td} text-center`}>{canEdit('receiver_name')
+                ? <><input list="mr-users" value={form.receiver_name || ''} onChange={e => set('receiver_name', e.target.value)} className={inp} /><datalist id="mr-users">{userNames.map(n => <option key={n} value={n} />)}</datalist></>
+                : (form.receiver_name || '')}</td><td className={`${th} w-[22mm]`}>{t('소속부서')}</td><td className={`${td} text-center`}>{txt('receiver_dept')}</td><td className={`${th} w-[22mm]`}>{t('접수일')}</td><td className={`${td} text-center w-[30mm]`}>{date('receive_date')}</td></tr>
               <tr><td className={th}>{t('검토 결과')}</td><td colSpan={5} className={td}>{['Approve', 'Reject'].map(r => box(form.review_result === r, () => set('review_result', form.review_result === r ? '' : r), r, 'review_result'))}</td></tr>
               <tr><td className={th}>{t('설계 변경 계획')}</td><td colSpan={5} className="border border-slate-800 p-0">
                 {[['plan_start', '시 작 일 정'], ['plan_cert', '인정시험접수일정'], ['plan_done', '완 료 일 정'], ['plan_lead', '개 발 팀 장']].map(([k, l]) => (

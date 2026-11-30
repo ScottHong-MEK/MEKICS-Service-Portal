@@ -8,7 +8,7 @@ import { fetchAll, chunk } from './lib/fetchAll'
 import { uploadCaseMedia, isVideoUrl, storagePathFromUrl, MEDIA_BUCKET, MAX_VIDEO_MB, MAX_IMAGE_MB, isStorageUrl, isDriveUrl, drivePreviewUrl, isValidLink } from './lib/media'
 import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
-import { MrFormModal } from './components/MrForm'
+import { MrFormModal, isTempMrNo } from './components/MrForm'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -785,11 +785,18 @@ const handleLogin = async (e: React.FormEvent) => {
     return () => window.removeEventListener('beforeunload', h)
   }, [isDirty])
 
-  // 📝 새 MR 작성 (번호 자동: MR-연도-순번, 양식에서 수정 가능)
-  const createMr = async () => {
+  // 🔢 MR 번호: 품질보증그룹(본사 관리자 포함)만 부여 — 다음 번호 제안 MR-연도-순번
+  const canAssignMrNo = myRole === 'hq_qa' || myRole === 'hq_admin'
+  const nextMrNo = () => {
     const y = new Date().getFullYear()
-    const nums = linkedDocs.filter(d => d.doc_type === 'mr').map(d => d.doc_no.match(new RegExp(`^MR-${y}-(\\d+)$`))?.[1]).filter(Boolean).map(Number)
-    const no = `MR-${y}-${String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, '0')}`
+    const nums = linkedDocs.filter(d => d.doc_type === 'mr' && !isTempMrNo(d.doc_no)).map(d => d.doc_no.match(new RegExp(`^MR-${y}-(\\d+)$`))?.[1]).filter(Boolean).map(Number)
+    return `MR-${y}-${String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, '0')}`
+  }
+  const portalUserNames: string[] = Array.from(new Set<string>((Object.values(userNames) as string[]).filter(Boolean))).sort()
+
+  // 📝 새 MR 작성 (번호는 품질보증이 나중에 부여 → 임시 번호로 저장)
+  const createMr = async () => {
+    const no = `MR-임시-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`
     const { data, error } = await supabase.from('linked_docs').insert([{
       doc_type: 'mr', doc_no: no, title: t('새 MR'), status: '작성중', doc_date: new Date().toISOString().slice(0, 10),
       form: { writer_name: myName, writer_dept: myDept, write_date: new Date().toISOString().slice(0, 10), title: '' },
@@ -2995,12 +3002,12 @@ const handleLogin = async (e: React.FormEvent) => {
           onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }} />
       )}
       {mrDoc && (
-        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }}
+        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames}
           onClose={() => { setMrDoc(null); loadAllData() }}
           onSaved={() => loadAllData()} />
       )}
       {docEditor && (
-        <DocEditorModal initial={docEditor.initial} onClose={() => setDocEditor(null)}
+        <DocEditorModal initial={docEditor.initial} onClose={() => setDocEditor(null)} canAssignNo={canAssignMrNo} userNames={portalUserNames} myName={myName}
           onSaved={async d => {
             const target = docEditor.target
             setDocEditor(null)
