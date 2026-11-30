@@ -1,0 +1,351 @@
+'use client'
+
+// 📎 고객불만 처리서 / MR 접수증
+//  - DocEditorModal : 등록 / 수정 (번호, 제목, 접수일, 상태, 내용, 첨부파일)
+//  - DocViewerModal : 내용 + 첨부파일 미리보기 + 연계된 서비스 이력
+//  - LinkPicker     : 서비스 이력에 연계 (검색해서 추가 / 해제 / 새로 등록)
+//  - DocsTab        : 전체 목록 (사이드 메뉴 '고객불만 / MR')
+
+import { useEffect, useMemo, useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { useLang } from '../lib/i18n'
+
+export type DocFile = { name: string; path: string; size: number; type: string }
+export type LinkedDoc = {
+  id: string; doc_type: 'complaint' | 'mr'; doc_no: string; title: string
+  doc_date: string | null; status: string | null; summary: string | null; files: DocFile[]
+  created_at: string; created_by: string | null; updated_at?: string
+}
+
+const BUCKET = 'linked-docs'
+export const DOC_TYPE_LABEL: Record<string, string> = { complaint: '고객불만', mr: 'MR' }
+export const DOC_STATUS: Record<string, string[]> = { complaint: ['접수', '처리중', '종결'], mr: ['접수', '검토중', '반영완료', '기각'] }
+const typeCls = (t: string) => t === 'complaint' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-violet-50 text-violet-700 border-violet-200'
+const fmtSize = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`
+
+export function DocTypeBadge({ type }: { type: string }) {
+  const { t } = useLang()
+  return <span className={`px-2 py-0.5 rounded text-[11px] font-bold border whitespace-nowrap ${typeCls(type)}`}>{t(DOC_TYPE_LABEL[type] || type)}</span>
+}
+
+// ------------------------------------------------------------------
+// 연계 선택기
+// ------------------------------------------------------------------
+export function LinkPicker({ docs, linkedIds, onAdd, onRemove, onCreate, onOpen, disabled }: {
+  docs: LinkedDoc[]; linkedIds: string[]
+  onAdd: (id: string) => void; onRemove: (id: string) => void
+  onCreate: () => void; onOpen: (d: LinkedDoc) => void; disabled?: boolean
+}) {
+  const { t } = useLang()
+  const [q, setQ] = useState('')
+  const [type, setType] = useState<'all' | 'complaint' | 'mr'>('all')
+  const linked = docs.filter(d => linkedIds.includes(d.id))
+  const results = useMemo(() => {
+    const k = q.trim().toLowerCase()
+    return docs.filter(d => !linkedIds.includes(d.id) && (type === 'all' || d.doc_type === type)
+      && (!k || d.doc_no.toLowerCase().includes(k) || d.title.toLowerCase().includes(k) || (d.summary || '').toLowerCase().includes(k)))
+      .slice(0, 8)
+  }, [docs, linkedIds, q, type])
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-sm">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="font-bold text-slate-800">{t('🔗 고객불만 / MR 연계')}</span>
+        <span className="text-[11px] text-slate-400">{linked.length === 0 ? t('연계 없음 = 단순건') : `${linked.length}${t('건 연계됨')}`}</span>
+      </div>
+
+      {linked.length > 0 && (
+        <ul className="space-y-1.5">
+          {linked.map(d => (
+            <li key={d.id} className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+              <DocTypeBadge type={d.doc_type} />
+              <button type="button" onClick={() => onOpen(d)} className="font-mono font-bold text-blue-700 hover:underline">{d.doc_no}</button>
+              <span className="truncate text-slate-700 flex-1">{d.title}</span>
+              {d.files?.length > 0 && <span className="text-[11px] text-slate-400">📎{d.files.length}</span>}
+              {!disabled && <button type="button" onClick={() => onRemove(d.id)} className="text-slate-400 hover:text-rose-600 text-xs font-bold px-1" title={t('연계 해제')}>✕</button>}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!disabled && (
+        <>
+          <div className="flex gap-2">
+            <select value={type} onChange={e => setType(e.target.value as any)} className="border rounded-lg px-2 py-1.5 text-xs font-bold">
+              <option value="all">{t('전체')}</option><option value="complaint">{t('고객불만')}</option><option value="mr">MR</option>
+            </select>
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('번호 또는 제목으로 검색')} className="flex-1 border rounded-lg px-3 py-1.5 text-xs" />
+            <button type="button" onClick={onCreate} className="bg-slate-800 hover:bg-slate-900 text-white rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap">{t('+ 새로 등록')}</button>
+          </div>
+          {results.length > 0 ? (
+            <ul className="border border-slate-100 rounded-lg divide-y divide-slate-100 max-h-56 overflow-y-auto">
+              {results.map(d => (
+                <li key={d.id} className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-blue-50">
+                  <DocTypeBadge type={d.doc_type} />
+                  <button type="button" onClick={() => onOpen(d)} className="font-mono font-bold text-slate-700 hover:underline">{d.doc_no}</button>
+                  <span className="truncate text-slate-600 flex-1">{d.title}</span>
+                  <span className="text-[11px] text-slate-400">{d.status ? t(d.status) : ''}</span>
+                  <button type="button" onClick={() => onAdd(d.id)} className="bg-blue-600 hover:bg-blue-700 text-white rounded px-2 py-0.5 text-[11px] font-bold">{t('연계')}</button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[11px] text-slate-400">{docs.length === 0 ? t("등록된 고객불만/MR이 없습니다. '+ 새로 등록'으로 먼저 등록하세요.") : t('검색 결과가 없습니다.')}</p>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// 등록 / 수정
+// ------------------------------------------------------------------
+export function DocEditorModal({ initial, defaultType, onClose, onSaved }: {
+  initial?: LinkedDoc | null; defaultType?: 'complaint' | 'mr'
+  onClose: () => void; onSaved: (d: LinkedDoc) => void
+}) {
+  const { t } = useLang()
+  const [form, setForm] = useState({
+    doc_type: (initial?.doc_type || defaultType || 'complaint') as 'complaint' | 'mr',
+    doc_no: initial?.doc_no || '', title: initial?.title || '',
+    doc_date: initial?.doc_date || new Date().toISOString().slice(0, 10),
+    status: initial?.status || '접수', summary: initial?.summary || '',
+  })
+  const [files, setFiles] = useState<DocFile[]>(initial?.files || [])
+  const [newFiles, setNewFiles] = useState<File[]>([])
+  const [removed, setRemoved] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!form.doc_no.trim() || !form.title.trim()) return alert(t('번호와 제목을 입력해 주세요.'))
+    setSaving(true)
+    try {
+      const base = { ...form, doc_no: form.doc_no.trim(), title: form.title.trim(), summary: form.summary.trim() || null, doc_date: form.doc_date || null }
+      let id = initial?.id
+      if (!id) {
+        const { data, error } = await supabase.from('linked_docs').insert([{ ...base, files: [] }]).select().single()
+        if (error) throw error
+        id = data.id
+      }
+      const uploaded: DocFile[] = []
+      for (const f of newFiles) {
+        const ext = (f.name.split('.').pop() || 'bin').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)
+        const path = `${id}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`
+        const { error } = await supabase.storage.from(BUCKET).upload(path, f, { contentType: f.type || undefined })
+        if (error) throw new Error(`${f.name}: ${error.message}`)
+        uploaded.push({ name: f.name, path, size: f.size, type: f.type })
+      }
+      if (removed.length) await supabase.storage.from(BUCKET).remove(removed)
+      const { data, error } = await supabase.from('linked_docs').update({ ...base, files: [...files, ...uploaded] }).eq('id', id).select().single()
+      if (error) throw error
+      onSaved(data as LinkedDoc)
+    } catch (err: any) {
+      alert(`${t('저장 실패')}: ${/duplicate|unique/i.test(err.message) ? t('이미 등록된 번호입니다.') : err.message}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const input = 'w-full border border-slate-300 rounded-lg px-3 py-2'
+  return (
+    <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-[70]">
+      <form onSubmit={save} className="bg-white rounded-2xl w-[min(720px,96vw)] max-h-[92vh] overflow-y-auto p-6 space-y-4 text-sm shadow-2xl">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-black text-slate-800">{initial ? t('📎 고객불만 / MR 수정') : t('📎 고객불만 / MR 등록')}</h3>
+          <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-900 border border-slate-200 rounded-lg px-3 py-1 text-sm font-bold">{t('닫기')} ✕</button>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">{t('구분')}</label>
+            <select value={form.doc_type} onChange={e => setForm({ ...form, doc_type: e.target.value as any, status: '접수' })} className={input}>
+              <option value="complaint">{t('고객불만 처리서')}</option><option value="mr">{t('MR 접수증')}</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">{form.doc_type === 'mr' ? t('MR 번호') : t('고객불만 접수번호')}</label>
+            <input required value={form.doc_no} onChange={e => setForm({ ...form, doc_no: e.target.value })} className={`${input} font-mono`} placeholder={form.doc_type === 'mr' ? 'MR-2026-0xx' : 'CC-2026-0xx'} />
+          </div>
+          <div className="col-span-2">
+            <label className="block font-bold text-slate-700 mb-1">{t('제목')}</label>
+            <input required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className={input} />
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">{t('접수일')}</label>
+            <input type="date" value={form.doc_date} onChange={e => setForm({ ...form, doc_date: e.target.value })} className={input} />
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">{t('상태')}</label>
+            <select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })} className={input}>
+              {DOC_STATUS[form.doc_type].map(s => <option key={s} value={s}>{t(s)}</option>)}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block font-bold text-slate-700 mb-1">{t('내용')}</label>
+          <textarea rows={6} value={form.summary} onChange={e => setForm({ ...form, summary: e.target.value })} className={`${input} resize-y`}
+            placeholder={form.doc_type === 'mr' ? t('요청 내용 / 대상 모델 / 검토 결과 등') : t('불만 내용 / 원인 / 조치 / 재발방지 등')} />
+        </div>
+        <div className="space-y-2">
+          <label className="block font-bold text-slate-700">{t('첨부파일 (처리서 · 접수증 PDF, 사진 등)')}</label>
+          {files.length > 0 && (
+            <ul className="space-y-1">
+              {files.map(f => (
+                <li key={f.path} className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">
+                  <span className="flex-1 truncate">📄 {f.name}</span><span className="text-slate-400">{fmtSize(f.size)}</span>
+                  <button type="button" onClick={() => { setFiles(files.filter(x => x.path !== f.path)); setRemoved([...removed, f.path]) }} className="text-rose-600 font-bold">{t('삭제')}</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <input type="file" multiple accept=".pdf,image/*,.doc,.docx,.xls,.xlsx,.hwp" onChange={e => setNewFiles(Array.from(e.target.files || []))}
+            className="w-full text-xs border-2 border-dashed border-slate-200 rounded-xl p-2" />
+          {newFiles.length > 0 && <p className="text-xs text-blue-600">{t('추가할 파일')}: {newFiles.map(f => f.name).join(', ')}</p>}
+        </div>
+        <div className="flex justify-end gap-2 pt-2 border-t">
+          <button type="button" onClick={onClose} className="px-5 py-2 bg-slate-100 rounded-lg font-bold">{t('취소')}</button>
+          <button type="submit" disabled={saving} className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold disabled:opacity-50">{saving ? t('저장 중...') : t('저장')}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// 보기 (내용 + 첨부 미리보기 + 연계된 서비스 이력)
+// ------------------------------------------------------------------
+export function DocViewerModal({ doc, onClose, onEdit, onOpenCase }: {
+  doc: LinkedDoc; onClose: () => void; onEdit?: () => void; onOpenCase?: (caseId: string) => void
+}) {
+  const { t } = useLang()
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const [preview, setPreview] = useState<DocFile | null>(null)
+  const [cases, setCases] = useState<any[]>([])
+
+  useEffect(() => {
+    (async () => {
+      const paths = (doc.files || []).map(f => f.path)
+      if (paths.length) {
+        const { data } = await supabase.storage.from(BUCKET).createSignedUrls(paths, 3600)
+        if (data) setUrls(Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path as string, x.signedUrl])))
+      }
+      setPreview((doc.files || []).find(f => f.type === 'application/pdf' || f.type.startsWith('image/')) || null)
+      const { data: links } = await supabase.from('service_case_links')
+        .select('case_id, service_cases(id, case_number, serial_number, hospital_name, symptom, qa_status, created_at)').eq('doc_id', doc.id)
+      setCases((links || []).map((l: any) => l.service_cases).filter(Boolean))
+    })()
+  }, [doc])
+
+  const pUrl = preview ? urls[preview.path] : ''
+  return (
+    <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-[70]">
+      <div style={{ resize: 'both' }} className="bg-white rounded-2xl w-[min(1000px,96vw)] h-[90vh] max-w-[98vw] max-h-[98vh] overflow-y-auto overflow-x-hidden p-6 space-y-4 text-sm shadow-2xl">
+        <div className="flex items-center gap-2 flex-wrap">
+          <DocTypeBadge type={doc.doc_type} />
+          <h3 className="text-lg font-black text-slate-800"><span className="font-mono">{doc.doc_no}</span> · {doc.title}</h3>
+          <div className="ml-auto flex gap-2">
+            {onEdit && <button onClick={onEdit} className="border border-slate-200 hover:bg-slate-100 rounded-lg px-3 py-1 text-sm font-bold">{t('✏️ 수정')}</button>}
+            <button onClick={onClose} className="text-slate-500 hover:text-slate-900 border border-slate-200 rounded-lg px-3 py-1 text-sm font-bold">{t('닫기')} ✕</button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+          <div><p className="text-slate-500">{t('구분')}</p><p className="font-bold">{doc.doc_type === 'mr' ? t('MR 접수증') : t('고객불만 처리서')}</p></div>
+          <div><p className="text-slate-500">{t('접수일')}</p><p className="font-bold font-mono">{doc.doc_date || '-'}</p></div>
+          <div><p className="text-slate-500">{t('상태')}</p><p className="font-bold">{doc.status ? t(doc.status) : '-'}</p></div>
+          <div><p className="text-slate-500">{t('연계된 서비스 이력')}</p><p className="font-bold">{cases.length}{t('건')}</p></div>
+        </div>
+        <div>
+          <p className="font-bold text-slate-700 mb-1">{t('내용')}</p>
+          <div className="whitespace-pre-line border border-slate-200 rounded-xl p-3 min-h-[60px]">{doc.summary || '-'}</div>
+        </div>
+        <div>
+          <p className="font-bold text-slate-700 mb-1">{t('첨부파일')}</p>
+          {(doc.files || []).length === 0 ? <p className="text-xs text-slate-400">{t('첨부파일이 없습니다.')}</p> : (
+            <div className="flex flex-wrap gap-2 mb-2">
+              {doc.files.map(f => (
+                <div key={f.path} className={`flex items-center gap-2 border rounded-lg px-2.5 py-1.5 text-xs ${preview?.path === f.path ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}>
+                  <button onClick={() => setPreview(f)} className="font-bold hover:underline">📄 {f.name}</button>
+                  {urls[f.path] && <a href={urls[f.path]} target="_blank" rel="noreferrer" className="text-blue-600 underline">{t('열기')}</a>}
+                </div>
+              ))}
+            </div>
+          )}
+          {preview && pUrl && (
+            preview.type.startsWith('image/')
+              ? <img src={pUrl} alt={preview.name} className="max-w-full max-h-[600px] border rounded-xl mx-auto" />
+              : preview.type === 'application/pdf'
+                ? <iframe src={pUrl} title={preview.name} className="w-full h-[600px] border rounded-xl" />
+                : null
+          )}
+        </div>
+        <div>
+          <p className="font-bold text-slate-700 mb-1">{t('연계된 서비스 이력')}</p>
+          {cases.length === 0 ? <p className="text-xs text-slate-400">{t('연계된 서비스 이력이 없습니다.')}</p> : (
+            <table className="w-full text-xs border border-slate-200">
+              <thead className="bg-slate-100"><tr><th className="p-2 text-left">{t('접수번호')}</th><th className="p-2 text-left">{t('시리얼 번호')}</th><th className="p-2 text-left">{t('병원/대리점')}</th><th className="p-2 text-left">{t('증상')}</th><th className="p-2 text-left">{t('QA 결재')}</th></tr></thead>
+              <tbody>
+                {cases.map(c => (
+                  <tr key={c.id} className="border-t border-slate-100">
+                    <td className="p-2 font-mono font-bold">{onOpenCase ? <button onClick={() => onOpenCase(c.id)} className="text-rose-600 hover:underline">{c.case_number}</button> : c.case_number}</td>
+                    <td className="p-2 font-mono">{c.serial_number}</td><td className="p-2">{c.hospital_name || '-'}</td>
+                    <td className="p-2 truncate max-w-[240px]">{c.symptom || '-'}</td><td className="p-2">{c.qa_status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// 목록 탭
+// ------------------------------------------------------------------
+export function DocsTab({ docs, linkCounts, onCreate, onOpen }: {
+  docs: LinkedDoc[]; linkCounts: Record<string, number>; onCreate: () => void; onOpen: (d: LinkedDoc) => void
+}) {
+  const { t } = useLang()
+  const [type, setType] = useState<'all' | 'complaint' | 'mr'>('all')
+  const [q, setQ] = useState('')
+  const list = docs.filter(d => (type === 'all' || d.doc_type === type) &&
+    (!q.trim() || [d.doc_no, d.title, d.summary || ''].some(x => x.toLowerCase().includes(q.trim().toLowerCase()))))
+  return (
+    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+      <div className="flex items-center gap-3 flex-wrap">
+        <h3 className="text-xl font-black text-slate-800">{t('📎 고객불만 / MR')}</h3>
+        <span className="text-sm bg-slate-100 px-3 py-1 rounded-lg font-bold">{t('총')} {list.length}{t('건')}</span>
+        <div className="ml-auto flex gap-2">
+          <select value={type} onChange={e => setType(e.target.value as any)} className="border rounded-lg px-2 py-2 text-sm font-bold">
+            <option value="all">{t('전체')}</option><option value="complaint">{t('고객불만')}</option><option value="mr">MR</option>
+          </select>
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('번호 또는 제목으로 검색')} className="border rounded-lg px-3 py-2 text-sm w-64" />
+          <button onClick={onCreate} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-lg">{t('+ 새로 등록')}</button>
+        </div>
+      </div>
+      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+        <table className="w-full text-left text-sm whitespace-nowrap">
+          <thead className="bg-slate-100 text-slate-700">
+            <tr><th className="p-3">{t('구분')}</th><th className="p-3">{t('번호')}</th><th className="p-3">{t('제목')}</th><th className="p-3">{t('접수일')}</th><th className="p-3">{t('상태')}</th><th className="p-3">{t('첨부')}</th><th className="p-3">{t('연계 서비스')}</th></tr>
+          </thead>
+          <tbody>
+            {list.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-slate-400">{t('등록된 고객불만/MR이 없습니다.')}</td></tr>}
+            {list.map(d => (
+              <tr key={d.id} onClick={() => onOpen(d)} className="border-t border-slate-100 hover:bg-blue-50 cursor-pointer">
+                <td className="p-3"><DocTypeBadge type={d.doc_type} /></td>
+                <td className="p-3 font-mono font-bold text-blue-700">{d.doc_no}</td>
+                <td className="p-3 max-w-md truncate">{d.title}</td>
+                <td className="p-3 font-mono text-slate-600">{d.doc_date || '-'}</td>
+                <td className="p-3">{d.status ? t(d.status) : '-'}</td>
+                <td className="p-3 text-slate-500">{d.files?.length ? `📎 ${d.files.length}` : '-'}</td>
+                <td className="p-3 font-bold">{linkCounts[d.id] || 0}{t('건')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
