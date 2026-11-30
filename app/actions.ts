@@ -7,11 +7,12 @@
 
 import { supabase } from './lib/supabase'
 
-export type Role = 'hq_admin' | 'hq_engineer' | 'dealer_admin' | 'dealer_engineer'
+export type Role = 'hq_admin' | 'hq_engineer' | 'hq_qa' | 'dealer_admin' | 'dealer_engineer'
 
 export const ROLE_LABELS: Record<Role, string> = {
   hq_admin: '본사 관리자',
   hq_engineer: '본사 엔지니어',
+  hq_qa: '품질보증그룹 (결재)',
   dealer_admin: '대리점 관리자',
   dealer_engineer: '대리점 엔지니어',
 }
