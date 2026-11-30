@@ -6,6 +6,7 @@ import { supabase } from './lib/supabase'
 import * as XLSX from 'xlsx'
 import { fetchAll, chunk } from './lib/fetchAll'
 import { useLang } from './lib/i18n'
+import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -223,7 +224,7 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'service' | 'warranty' | 'downloads'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'service' | 'links' | 'warranty' | 'downloads'>('home')
 
   const [equipments, setEquipments] = useState<any[]>([])
   const [allServiceCases, setAllServiceCases] = useState<any[]>([])
@@ -300,23 +301,28 @@ export default function Dashboard() {
   const [reportWide, setReportWide] = useState(false)
 
   // 🔗 연계 구분 + ✅ QA 결재
-  const [newLink, setNewLink] = useState<LinkFields>(EMPTY_LINK)
-  const [reportLink, setReportLink] = useState<LinkFields>(EMPTY_LINK)
   const [qaFilter, setQaFilter] = useState<'all' | 'none' | 'pending' | 'reviewed' | 'rejected' | 'approved'>('all')
   const [qaForm, setQaForm] = useState<LinkFields & { qa_comment: string }>({ ...EMPTY_LINK, qa_comment: '' })
   const [qaSaving, setQaSaving] = useState(false)
+  // ✏️ 레포트 양식에서 직접 수정
+  const [editMode, setEditMode] = useState(false)
+  const [ef, setEf] = useState<any>({})
+  // 📎 고객불만 / MR 문서 + 연계
+  const [linkedDocs, setLinkedDocs] = useState<LinkedDoc[]>([])
+  const [linkCounts, setLinkCounts] = useState<Record<string, number>>({})
+  const [caseDocIds, setCaseDocIds] = useState<string[]>([])
+  const [newLinkIds, setNewLinkIds] = useState<string[]>([])
+  const [docViewer, setDocViewer] = useState<LinkedDoc | null>(null)
+  const [docEditor, setDocEditor] = useState<{ initial?: LinkedDoc | null; target: 'case' | 'new' | 'none' } | null>(null)
   // ☑️ QA 일괄 결재 선택
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([])
   // ✏️ 접수 내용 수정 + 📝 수정 이력
-  const [isEditingIntake, setIsEditingIntake] = useState(false)
-  const [intakeForm, setIntakeForm] = useState(EMPTY_INTAKE)
   const [caseHistory, setCaseHistory] = useState<any[]>([])
   const [userNames, setUserNames] = useState<Record<string, string>>({})
   const whoName = (uid?: string | null) => (uid && (userNames[uid] || sigCards[uid]?.full_name)) || (uid ? uid.slice(0, 8) : '-')
   const fmtDT = (v?: string | null) => v ? new Date(v).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'
 
   const [reportModalCase, setSelectedReportCase] = useState<any>(null)
-  const [isEditingReport, setIsEditingReport] = useState(false)
   const [reportEditForm, setReportEditForm] = useState({
     reviewer: '', reviewer_date: new Date().toISOString().slice(0, 10),
     classification: 'warranty in', cause_code: 'X', action_code: 'PC00', cause_analysis: '', repair_info: '',
@@ -508,6 +514,13 @@ const handleLogin = async (e: React.FormEvent) => {
       alert(`데이터 조회 실패: ${err.message}`)
     }
 
+    const { data: docData } = await supabase.from('linked_docs').select('*').order('created_at', { ascending: false })
+    setLinkedDocs((docData as LinkedDoc[]) || [])
+    const { data: linkRows } = await supabase.from('service_case_links').select('doc_id')
+    const counts: Record<string, number> = {}
+    for (const r of (linkRows || []) as any[]) counts[r.doc_id] = (counts[r.doc_id] || 0) + 1
+    setLinkCounts(counts)
+
     const { data: downloadData } = await supabase.from('download_files').select('*').order('id', { ascending: false })
     if (downloadData) setDownloadFiles(downloadData)
 
@@ -593,7 +606,6 @@ const handleLogin = async (e: React.FormEvent) => {
   const handleSubmitNewService = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newServiceSn.trim()) return alert(t("시리얼 번호를 입력해주세요."))
-    if (linkMissingRef(newLink)) return alert(t("연계된 고객불만 접수번호 / MR 번호를 입력해 주세요."))
     const caseNo = `CS-${Date.now().toString().slice(-6)}`
 
     setUploadingFiles(true)
@@ -614,7 +626,7 @@ const handleLogin = async (e: React.FormEvent) => {
     }
     setUploadingFiles(false)
 
-    const { error } = await supabase.from('service_cases').insert([{
+    const { data: created, error } = await supabase.from('service_cases').insert([{
       case_number: caseNo,
       serial_number: newServiceSn.trim().toUpperCase(),
       hospital_name: serviceForm.hospital_name,
@@ -632,16 +644,19 @@ const handleLogin = async (e: React.FormEvent) => {
       status: 'Open',
       issue_description: serviceForm.symptom || serviceForm.problem_description,
       remark: serviceForm.remark,
-      file_urls: uploadedUrls,
-      ...linkPayload(newLink)
-    }])
+      file_urls: uploadedUrls
+    }]).select().single()
 
+    if (!error && created && newLinkIds.length) {
+      const { error: linkErr } = await supabase.from('service_case_links').insert(newLinkIds.map(doc_id => ({ case_id: created.id, doc_id })))
+      if (linkErr) alert(`${t("고객불만/MR 연계 실패")}: ${linkErr.message}`)
+    }
     if (!error) {
       alert(`신규 서비스 접수 완료! (첨부파일 ${uploadedUrls.length}개 업로드됨)`)
       setShowNewServiceModal(false)
       setNewServiceSn('')
       setAttachedFiles([])
-      setNewLink(EMPTY_LINK)
+      setNewLinkIds([])
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
@@ -653,51 +668,75 @@ const handleLogin = async (e: React.FormEvent) => {
     }
   }
 
-  const handleSaveReportProcessing = async (e: React.FormEvent) => {
-    e.preventDefault()
+  // 💾 레포트 저장 (양식에서 직접 수정) — submit=true 이면 수리 완료 + 품질보증그룹 결재 상신
+  const handleSaveReport = async (submit: boolean) => {
     if (!reportModalCase) return
     if (reportModalCase.qa_status === 'approved') return alert(t("품질보증그룹 승인이 끝난 이력은 수정할 수 없습니다. QA에 승인 취소를 요청하세요."))
-    if (linkMissingRef(reportLink)) return alert(t("연계된 고객불만 접수번호 / MR 번호를 입력해 주세요."))
-
-    const patch = {
-      status: 'Closed',
-      ...linkPayload(reportLink),
-      qa_status: 'pending',   // 수리 완료 저장 = 품질보증그룹 결재 상신 (반려건은 재상신)
-      reviewer: reportEditForm.reviewer,
-      cause_code: reportEditForm.cause_code,
-      action_code: reportEditForm.action_code,
-      cause_analysis: reportEditForm.cause_analysis,
-      repair_info: reportEditForm.repair_info,
-      repair_period: reportEditForm.repair_period,
-      repair_cost: reportEditForm.repair_cost,
-      inspector: reportEditForm.inspector,
-      processing_date: reportEditForm.processing_date,
-      classification: reportEditForm.classification,
-      resolution_note: reportEditForm.repair_info
+    if (!String(ef.symptom || '').trim()) return alert(t("증상을 입력해 주세요."))
+    if (submit && !confirm(t("수리 완료로 저장하고 품질보증그룹에 결재를 상신하시겠습니까?"))) return
+    const patch: any = {
+      hospital_name: ef.hospital_name, contact_person: ef.contact_person, contact_phone: ef.contact_phone, email: ef.email,
+      symptom: ef.symptom, issue_description: ef.symptom, problem_description: ef.problem_description, remark: ef.remark,
+      reviewer: ef.reviewer, classification: ef.classification, cause_code: ef.cause_code, action_code: ef.action_code,
+      cause_analysis: ef.cause_analysis, repair_info: ef.repair_info, resolution_note: ef.repair_info,
+      repair_period: ef.repair_period, processing_date: ef.processing_date || null, repair_cost: Number(ef.repair_cost) || 0, inspector: ef.inspector,
     }
+    if (submit) { patch.status = 'Closed'; patch.qa_status = 'pending' }
     const { data: saved, error } = await supabase.from('service_cases').update(patch).eq('id', reportModalCase.id).select().maybeSingle()
+    if (error) return alert(`${t("저장 실패")}: ${error.message}`)
+    alert(submit ? t("저장 완료 — 품질보증그룹 결재가 상신되었습니다.") : t("저장되었습니다."))
+    loadAllData()
+    openReport(saved || { ...reportModalCase, ...patch })
+  }
 
-    if (!error) {
-      alert(t("저장 완료 — 품질보증그룹 결재가 상신되었습니다."))
-      setIsEditingReport(false)
-      loadAllData()
-      openReport(saved || { ...reportModalCase, ...patch })
-    } else {
-      alert(`저장 실패: ${error.message}`)
-    }
+  // 📎 열린 레포트의 연계 문서
+  const loadCaseDocs = async (caseId: any) => {
+    setCaseDocIds([])
+    if (!caseId) return
+    const { data } = await supabase.from('service_case_links').select('doc_id').eq('case_id', caseId)
+    setCaseDocIds(((data || []) as any[]).map(r => r.doc_id))
+  }
+  const refreshOpenCase = async (caseId: any) => {
+    const { data } = await supabase.from('service_cases').select('*').eq('id', caseId).maybeSingle()
+    if (data) setSelectedReportCase(data)
+    loadCaseDocs(caseId)
+    loadCaseHistory(caseId)
+  }
+  const addCaseLink = async (docId: string) => {
+    if (!reportModalCase) return
+    const { error } = await supabase.from('service_case_links').insert([{ case_id: reportModalCase.id, doc_id: docId }])
+    if (error) return alert(`${t("연계 실패")}: ${error.message}`)
+    refreshOpenCase(reportModalCase.id); loadAllData()
+  }
+  const removeCaseLink = async (docId: string) => {
+    if (!reportModalCase) return
+    if (!confirm(t("이 문서와의 연계를 해제하시겠습니까?"))) return
+    const { error } = await supabase.from('service_case_links').delete().eq('case_id', reportModalCase.id).eq('doc_id', docId)
+    if (error) return alert(`${t("연계 해제 실패")}: ${error.message}`)
+    refreshOpenCase(reportModalCase.id); loadAllData()
+  }
+  const openCaseById = async (caseId: string) => {
+    setDocViewer(null)
+    const found = allServiceCases.find(c => c.id === caseId)
+    if (found) return openReport(found)
+    const { data } = await supabase.from('service_cases').select('*').eq('id', caseId).maybeSingle()
+    if (data) openReport(data)
   }
 
   // 레포트 모달 열기 (수리 입력 폼 / 연계 / QA 폼 초기화)
   const openReport = (sc: any) => {
     setSelectedReportCase(sc)
     setReportEditForm({ reviewer: sc.reviewer||myName, reviewer_date: sc.created_at?.slice(0,10)||new Date().toISOString().slice(0,10), classification: sc.classification||'warranty in', cause_code: sc.cause_code||'X', action_code: sc.action_code||'PC00', cause_analysis: sc.cause_analysis||'', repair_info: sc.repair_info||'', repair_period: sc.repair_period||'', repair_cost: sc.repair_cost||0, inspector: sc.inspector||myName, processing_date: sc.processing_date||new Date().toISOString().slice(0,10) })
-    setReportLink(linkFromCase(sc))
     setQaForm({ ...linkFromCase(sc), qa_comment: sc.qa_comment || '' })
-    setIsEditingIntake(false)
-    setIntakeForm({
+    setEditMode(false)
+    setEf({
       hospital_name: sc.hospital_name || '', contact_person: sc.contact_person || '', contact_phone: sc.contact_phone || '', email: sc.email || '',
-      symptom: sc.symptom || sc.issue_description || '', problem_description: sc.problem_description || '', priority: sc.priority || 'Medium', remark: sc.remark || ''
+      symptom: sc.symptom || sc.issue_description || '', problem_description: sc.problem_description || '', remark: sc.remark || '',
+      reviewer: sc.reviewer || myName, classification: sc.classification || 'warranty in', cause_code: sc.cause_code || 'X', action_code: sc.action_code || 'PC00',
+      cause_analysis: sc.cause_analysis || '', repair_info: sc.repair_info || '', repair_period: sc.repair_period || '',
+      processing_date: sc.processing_date || new Date().toISOString().slice(0, 10), repair_cost: sc.repair_cost || 0, inspector: sc.inspector || myName,
     })
+    loadCaseDocs(sc.id)
     loadCaseHistory(sc.id)
     loadSigCards([sc.created_by, sc.updated_by, sc.qa_submitted_by, sc.qa_checked_by, sc.qa_reviewed_by])
   }
@@ -706,7 +745,6 @@ const handleLogin = async (e: React.FormEvent) => {
   const handleQaDecision = async (decision: 'reviewed' | 'approved' | 'rejected' | 'pending') => {
     if (!reportModalCase || !isQaApprover) return
     if ((decision === 'approved' || decision === 'pending') && !isFinalApprover) return alert(t("최종 승인은 그룹장/팀장(최종 승인 권한)만 할 수 있습니다."))
-    if ((decision === 'approved' || decision === 'reviewed') && linkMissingRef(qaForm)) return alert(t("연계된 고객불만 접수번호 / MR 번호를 입력해 주세요."))
     if (decision === 'rejected' && !qaForm.qa_comment.trim()) return alert(t("반려 사유를 입력해 주세요."))
     const msg = decision === 'approved' ? t("최종 승인하시겠습니까? 승인 후에는 잠기고, 레포트 '승인' 칸에 서명이 들어갑니다.")
       : decision === 'reviewed' ? t("검토 완료 처리하시겠습니까? 레포트 '검토' 칸에 서명이 들어갑니다.")
@@ -714,7 +752,6 @@ const handleLogin = async (e: React.FormEvent) => {
     if (!confirm(msg)) return
     setQaSaving(true)
     const { data: saved, error } = await supabase.from('service_cases').update({
-      ...linkPayload(qaForm),
       qa_status: decision,
       qa_comment: qaForm.qa_comment.trim() || null,
     }).eq('id', reportModalCase.id).select().maybeSingle()
@@ -759,21 +796,6 @@ const handleLogin = async (e: React.FormEvent) => {
       .map(k => ({ key: k, label: FIELD_LABELS[k], from: h.old_data[k], to: h.new_data[k] }))
   }
 
-  // ✏️ 접수 내용 수정 (승인 전까지 가능)
-  const handleSaveIntake = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!reportModalCase) return
-    if (reportModalCase.qa_status === 'approved') return alert(t("품질보증그룹 승인이 끝난 이력은 수정할 수 없습니다. QA에 승인 취소를 요청하세요."))
-    if (!intakeForm.symptom.trim()) return alert(t("증상을 입력해 주세요."))
-    const { data: saved, error } = await supabase.from('service_cases').update({
-      ...intakeForm, issue_description: intakeForm.symptom
-    }).eq('id', reportModalCase.id).select().maybeSingle()
-    if (error) return alert(`${t("저장 실패")}: ${error.message}`)
-    alert(t("접수 내용이 수정되었습니다."))
-    loadAllData()
-    if (saved) openReport(saved)
-  }
-
   // ☑️ QA 일괄 승인 / 반려 (결재 대기 건만)
   const handleBulkQa = async (decision: 'reviewed' | 'approved' | 'rejected') => {
     if (!isQaApprover) return
@@ -782,8 +804,6 @@ const handleLogin = async (e: React.FormEvent) => {
     if (targets.length === 0) return alert(t("결재 대기 건을 선택해 주세요."))
     let comment: string | null = null
     if (decision === 'approved' || decision === 'reviewed') {
-      const missing = targets.filter(c => linkMissingRef(linkFromCase(c)))
-      if (missing.length) return alert(`${t("고객불만/MR 번호가 비어 있는 건은 개별로 확인해 주세요")}: ${missing.map(c => c.case_number).join(', ')}`)
       const summary = targets.map(c => `${c.case_number} · ${t(linkLabel(c))}`).join('\n')
       const q = decision === 'approved' ? t("건을 일괄 승인하시겠습니까? 승인 후에는 잠깁니다.") : t("건을 일괄 검토 완료 처리하시겠습니까?")
       if (!confirm(`${targets.length}${q}\n\n${summary}`)) return
@@ -801,43 +821,6 @@ const handleLogin = async (e: React.FormEvent) => {
     setSelectedCaseIds([])
     loadAllData()
   }
-
-  // 🔗 연계 구분 입력 칸 (신규 접수 / 수리 입력 / QA 결재 공통)
-  const renderLinkEditor = <T extends LinkFields>(v: T, set: (n: T) => void, disabled = false) => (
-    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 text-sm">
-      <div className="flex items-center justify-between">
-        <span className="font-bold text-slate-800">{t("🔗 연계 구분")}</span>
-        <span className="text-xs px-2.5 py-0.5 rounded border font-bold bg-slate-50 text-slate-700">{t(linkLabel(v))}</span>
-      </div>
-      <p className="text-[11px] text-slate-400">{t("고객불만이나 MR과 관련 없으면 체크하지 않습니다 (단순건).")}</p>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className={`rounded-lg border p-3 ${v.link_complaint ? 'border-rose-300 bg-rose-50/50' : 'border-slate-200'}`}>
-          <label className="flex items-center gap-2 font-bold text-rose-800">
-            <input type="checkbox" disabled={disabled} checked={v.link_complaint} onChange={e => set({ ...v, link_complaint: e.target.checked })} />
-            {t("고객불만 연계")}
-          </label>
-          {v.link_complaint && (
-            <div className="mt-2 space-y-2">
-              <input type="text" disabled={disabled} placeholder={t("고객불만 접수번호 (MDM)")} value={v.complaint_ref} onChange={e => set({ ...v, complaint_ref: e.target.value })} className="w-full border rounded-lg p-2 font-mono" />
-              <textarea rows={2} disabled={disabled} placeholder={t("고객불만 접수 내용")} value={v.complaint_summary} onChange={e => set({ ...v, complaint_summary: e.target.value })} className="w-full border rounded-lg p-2 resize-y" />
-            </div>
-          )}
-        </div>
-        <div className={`rounded-lg border p-3 ${v.link_mr ? 'border-violet-300 bg-violet-50/50' : 'border-slate-200'}`}>
-          <label className="flex items-center gap-2 font-bold text-violet-800">
-            <input type="checkbox" disabled={disabled} checked={v.link_mr} onChange={e => set({ ...v, link_mr: e.target.checked })} />
-            {t("MR 연계")}
-          </label>
-          {v.link_mr && (
-            <div className="mt-2 space-y-2">
-              <input type="text" disabled={disabled} placeholder={t("MR 번호")} value={v.mr_ref} onChange={e => set({ ...v, mr_ref: e.target.value })} className="w-full border rounded-lg p-2 font-mono" />
-              <textarea rows={2} disabled={disabled} placeholder={t("MR 내용 (어떤 개선/변경 요청과 연계되는지)")} value={v.mr_summary} onChange={e => set({ ...v, mr_summary: e.target.value })} className="w-full border rounded-lg p-2 resize-y" />
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  )
 
   // LOT / HW / SW 버전으로 장비 역추적 (현재 장착 중인 구성품 기준)
   const handleTrace = async (e?: React.FormEvent) => {
@@ -1308,7 +1291,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', service: '🛠️ 서비스 현황', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
   }
 
   return (
@@ -1350,6 +1333,7 @@ const handleLogin = async (e: React.FormEvent) => {
           <button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>
           <button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출이력조회")}</button>
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
+          <button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>
           <button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
         </nav>
@@ -1958,6 +1942,10 @@ const handleLogin = async (e: React.FormEvent) => {
           )}
 
           {/* 서비스 현황 */}
+          {activeTab === 'links' && (
+            <DocsTab docs={linkedDocs} linkCounts={linkCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} />
+          )}
+
           {activeTab === 'service' && (
             <div className="space-y-6 animate-fade-in">
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -2460,7 +2448,9 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
 
                 {/* 🔗 고객불만 / MR 연계 */}
-                {renderLinkEditor(newLink, setNewLink)}
+                <LinkPicker docs={linkedDocs} linkedIds={newLinkIds}
+                  onAdd={id => setNewLinkIds([...newLinkIds, id])} onRemove={id => setNewLinkIds(newLinkIds.filter(x => x !== id))}
+                  onCreate={() => setDocEditor({ target: 'new' })} onOpen={d => setDocViewer(d)} />
 
                 {/* 📷 사진/동영상 첨부 영역 */}
                 <div className="border-t border-slate-100 pt-4 mt-4">
@@ -2506,7 +2496,7 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="flex flex-wrap items-center gap-3">
                 <h3 className="text-xl font-black text-slate-800 whitespace-nowrap">📄 {R("MEKICS Official Service Report", "MEKICS 서비스 레포트")}</h3>
                 <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold whitespace-nowrap">{REPORT_FORM_NO[lang]}</span>
-                <button onClick={() => { setSelectedReportCase(null); setIsEditingReport(false); setIsEditingIntake(false); setReportWide(false); }} className="ml-auto flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
+                <button onClick={() => { setSelectedReportCase(null); setEditMode(false); setReportWide(false); }} className="ml-auto flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
               </div>
               <div className="flex items-center gap-3">
                 {/* ✅ 결재 버튼 (권한 있는 계정만) */}
@@ -2519,12 +2509,11 @@ const handleLogin = async (e: React.FormEvent) => {
                   </>
                 )}
                 <span className={`px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap ${QA_STATUS[reportModalCase.qa_status || 'none'].cls}`}>{t(QA_STATUS[reportModalCase.qa_status || 'none'].label)}</span>
-                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingIntake(!isEditingIntake); setIsEditingReport(false) }} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs transition whitespace-nowrap">
-                  {isEditingIntake ? t("접수 수정 취소") : t("✏️ 접수 내용 수정")}
-                </button>
-                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingReport(!isEditingReport); setIsEditingIntake(false) }} className="bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs transition whitespace-nowrap">
-                  {isEditingReport ? t("수리 편집 취소") : t("🛠️ 수리/완료 내역 입력")}
-                </button>
+                {!editMode && (
+                  <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => setEditMode(true)} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs transition whitespace-nowrap">
+                    {t("✏️ 레포트 수정")}
+                  </button>
+                )}
                 <button onClick={() => window.print()} className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3 py-2 rounded-lg text-xs transition shadow-md whitespace-nowrap">
                   
                   {t("🖨️ 인쇄 / PDF")}
@@ -2533,85 +2522,6 @@ const handleLogin = async (e: React.FormEvent) => {
               </div>
             </div>
 
-            {isEditingReport && (
-              <form onSubmit={handleSaveReportProcessing} className="bg-amber-50 p-6 rounded-2xl border border-amber-200 mb-6 space-y-4 text-sm print:hidden">
-                <h4 className="font-black text-amber-900 text-base mb-2">{t("🛠️ 서비스 수리 처리 및 검수 내역 입력")}</h4>
-                
-                {/* MSM 분류 코드 편집 드롭다운 */}
-                <div className="grid grid-cols-2 gap-4 bg-white p-4 rounded-xl border border-amber-200">
-                  <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("대표증상원인 (고장원인중분류)")}</label>
-                    <select 
-                      value={reportEditForm.cause_code} 
-                      onChange={e=>setReportEditForm({...reportEditForm, cause_code: e.target.value})} 
-                      className="w-full border rounded-lg p-2 font-bold bg-amber-50/50"
-                    >
-                      {CAUSE_CLASSIFICATIONS.map(c => (
-                        <option key={c.code} value={c.code}>[{c.code}] {t(c.label)}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("대표처리구분 (ASCODE)")}</label>
-                    <select 
-                      value={reportEditForm.action_code} 
-                      onChange={e=>setReportEditForm({...reportEditForm, action_code: e.target.value})} 
-                      className="w-full border rounded-lg p-2 font-bold bg-amber-50/50"
-                    >
-                      {ACTION_CLASSIFICATIONS.map(a => (
-                        <option key={a.code} value={a.code}>[{a.code}] {t(a.label)}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("검토자")}</label>
-                    <input type="text" value={reportEditForm.reviewer} onChange={e=>setReportEditForm({...reportEditForm, reviewer: e.target.value})} className="w-full border rounded-lg p-2 font-bold" />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("최종검수자")}</label>
-                    <input type="text" value={reportEditForm.inspector} onChange={e=>setReportEditForm({...reportEditForm, inspector: e.target.value})} className="w-full border rounded-lg p-2 font-bold" />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("수리 기간")}</label>
-                    <input type="text" placeholder={t("예: 2026.07.16 ~ 2026.08.10")} value={reportEditForm.repair_period} onChange={e=>setReportEditForm({...reportEditForm, repair_period: e.target.value})} className="w-full border rounded-lg p-2 font-mono" />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-amber-900 mb-1">{t("수리비 (KRW)")}</label>
-                    <input type="number" value={reportEditForm.repair_cost} onChange={e=>setReportEditForm({...reportEditForm, repair_cost: Number(e.target.value)})} className="w-full border rounded-lg p-2 font-bold" />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-amber-900 mb-1">{t("고장 원인 분석")}</label>
-                  <textarea 
-                    rows={3} 
-                    placeholder={t("고장 원인을 상세히 기재하세요.")} 
-                    value={reportEditForm.cause_analysis} 
-                    onChange={e=>setReportEditForm({...reportEditForm, cause_analysis: e.target.value})} 
-                    className="w-full border rounded-lg p-2 resize-y outline-none focus:ring-2 focus:ring-amber-200" 
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-amber-900 mb-1">{t("상세 조치 및 수리 내용")}</label>
-                  <textarea 
-                    rows={8} 
-                    placeholder={t("- 조치 내용 (Action Taken):\n- 교체 부품 (Replaced Parts):\n- 소프트웨어 버전 (SW Version):\n- 최종 점검 내역 (Final Inspection):")} 
-                    value={reportEditForm.repair_info} 
-                    onChange={e=>setReportEditForm({...reportEditForm, repair_info: e.target.value})} 
-                    className="w-full border rounded-lg p-3 resize-y outline-none focus:ring-2 focus:ring-amber-200 leading-relaxed font-mono text-sm" 
-                  />
-                </div>
-                {renderLinkEditor(reportLink, setReportLink)}
-                <div className="flex justify-end items-center gap-3 pt-2">
-                  <span className="text-[11px] text-amber-800">{t("저장하면 품질보증그룹에 결재가 상신됩니다.")}</span>
-                  <button type="submit" className="bg-amber-600 text-white font-bold px-6 py-2 rounded-lg text-xs shadow">{t("수리 완료 저장 및 QA 결재 상신")}</button>
-                </div>
-              </form>
-            )}
-
             {/* 🕒 최종 수정 정보 */}
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500 mb-4 print:hidden">
               <span>{t("접수")}: <b className="text-slate-700">{whoName(reportModalCase.created_by)}</b> · {fmtDT(reportModalCase.created_at)}</span>
@@ -2619,25 +2529,18 @@ const handleLogin = async (e: React.FormEvent) => {
               {reportModalCase.qa_reviewed_at && <span>{t("QA 결재")}: <b className="text-slate-700">{reportModalCase.qa_reviewer || whoName(reportModalCase.qa_reviewed_by)}</b> · {fmtDT(reportModalCase.qa_reviewed_at)}</span>}
             </div>
 
-            {/* ✏️ 접수 내용 수정 */}
-            {isEditingIntake && (
-              <form onSubmit={handleSaveIntake} className="bg-blue-50 p-6 rounded-2xl border border-blue-200 mb-6 space-y-4 text-sm print:hidden">
-                <h4 className="font-black text-blue-900 text-base">{t("✏️ 접수 내용 수정")}</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div><label className="block font-bold text-blue-900 mb-1">{t("병원/대리점")}</label><input type="text" value={intakeForm.hospital_name} onChange={e => setIntakeForm({ ...intakeForm, hospital_name: e.target.value })} className="w-full border rounded-lg p-2" /></div>
-                  <div><label className="block font-bold text-blue-900 mb-1">{t("담당자")}</label><input type="text" value={intakeForm.contact_person} onChange={e => setIntakeForm({ ...intakeForm, contact_person: e.target.value })} className="w-full border rounded-lg p-2" /></div>
-                  <div><label className="block font-bold text-blue-900 mb-1">{t("연락처")}</label><input type="text" value={intakeForm.contact_phone} onChange={e => setIntakeForm({ ...intakeForm, contact_phone: e.target.value })} className="w-full border rounded-lg p-2 font-mono" /></div>
-                  <div><label className="block font-bold text-blue-900 mb-1">{t("이메일")}</label><input type="email" value={intakeForm.email} onChange={e => setIntakeForm({ ...intakeForm, email: e.target.value })} className="w-full border rounded-lg p-2 font-mono" /></div>
-                  <div><label className="block font-bold text-blue-900 mb-1">{t("우선순위")}</label>
-                    <select value={intakeForm.priority} onChange={e => setIntakeForm({ ...intakeForm, priority: e.target.value })} className="w-full border rounded-lg p-2 font-bold">
-                      <option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option>
-                    </select></div>
-                  <div><label className="block font-bold text-blue-900 mb-1">{t("증상")}</label><input type="text" required value={intakeForm.symptom} onChange={e => setIntakeForm({ ...intakeForm, symptom: e.target.value })} className="w-full border rounded-lg p-2 font-semibold" /></div>
+            {/* ✏️ 편집 모드 안내 + 저장 */}
+            {editMode && (
+              <div className="sticky top-0 z-20 -mx-2 mb-4 bg-blue-600 text-white rounded-xl px-4 py-3 flex flex-wrap items-center gap-2 shadow-lg print:hidden">
+                <span className="font-bold text-sm">{t("✏️ 편집 중 — 레포트의 파란 칸을 직접 수정하세요")}</span>
+                <div className="ml-auto flex gap-2">
+                  <button onClick={() => openReport(reportModalCase)} className="bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg text-xs font-bold">{t("취소")}</button>
+                  <button onClick={() => handleSaveReport(false)} className="bg-white text-blue-700 hover:bg-blue-50 px-4 py-1.5 rounded-lg text-xs font-black">{t("💾 저장")}</button>
+                  <button onClick={() => handleSaveReport(true)} className="bg-amber-400 text-slate-900 hover:bg-amber-300 px-4 py-1.5 rounded-lg text-xs font-black">
+                    {reportModalCase.qa_status === 'rejected' ? t("💾 저장 + 결재 재상신") : t("💾 저장 + 수리 완료 · 결재 상신")}
+                  </button>
                 </div>
-                <div><label className="block font-bold text-blue-900 mb-1">{t("문제 상세")}</label><textarea rows={4} value={intakeForm.problem_description} onChange={e => setIntakeForm({ ...intakeForm, problem_description: e.target.value })} className="w-full border rounded-lg p-2 resize-y" /></div>
-                <div><label className="block font-bold text-blue-900 mb-1">{t("비고")}</label><input type="text" value={intakeForm.remark} onChange={e => setIntakeForm({ ...intakeForm, remark: e.target.value })} className="w-full border rounded-lg p-2" /></div>
-                <div className="flex justify-end"><button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2 rounded-lg text-xs shadow">{t("접수 내용 저장")}</button></div>
-              </form>
+              </div>
             )}
 
             {/* ↩️ 반려 사유 안내 (작성자용) */}
@@ -2645,7 +2548,7 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 mb-6 text-sm print:hidden">
                 <p className="font-black mb-1">{t("↩️ 품질보증그룹 반려")} — {reportModalCase.qa_reviewer || '-'} ({reportModalCase.qa_reviewed_at?.slice(0, 10) || '-'})</p>
                 <p className="whitespace-pre-line">{reportModalCase.qa_comment || '-'}</p>
-                <p className="text-[11px] mt-2 text-rose-600">{t("'수리/완료 내역 입력'에서 수정 후 저장하면 다시 결재 상신됩니다.")}</p>
+                <p className="text-[11px] mt-2 text-rose-600">{t("'레포트 수정'에서 고친 뒤 '저장 + 결재 재상신'을 누르면 다시 상신됩니다.")}</p>
               </div>
             )}
 
@@ -2656,8 +2559,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   <h4 className="font-black text-emerald-900 text-base">{t("✅ 품질보증그룹 결재")}</h4>
                   <span className="text-xs text-emerald-800">{t("결재자")}: <b>{myName}{myPosition ? ` ${myPosition}` : ''}</b> · {isFinalApprover ? t("최종 승인 권한") : t("검토 권한")}</span>
                 </div>
-                <p className="text-xs text-emerald-800">{t("서비스 이력을 검토하고 단순건 / 고객불만 연계 / MR 연계 여부를 확정한 뒤 승인 또는 반려하세요.")}</p>
-                {renderLinkEditor(qaForm, setQaForm, reportModalCase.qa_status === 'approved')}
+                <p className="text-xs text-emerald-800">{t("레포트 아래 '연계 이력'에서 고객불만/MR 연계를 확인(필요 시 추가·해제)한 뒤 승인 또는 반려하세요.")}</p>
                 <div>
                   <label className="block font-bold text-emerald-900 mb-1">{t("결재 의견 / 반려 사유")}</label>
                   <textarea rows={2} disabled={reportModalCase.qa_status === 'approved'} value={qaForm.qa_comment} onChange={e => setQaForm({ ...qaForm, qa_comment: e.target.value })} className="w-full border rounded-lg p-2 resize-y" />
@@ -2734,31 +2636,31 @@ const handleLogin = async (e: React.FormEvent) => {
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Name of Hospital", "병원명")}</td>
-                      <td className="p-2 font-bold border-r border-slate-900">{reportModalCase.hospital_name || '-'}</td>
+                      <td className="p-2 font-bold border-r border-slate-900">{editMode ? <input type="text" value={ef.hospital_name} onChange={e => setEf({ ...ef, hospital_name: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.hospital_name || '-')}</td>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Contact phone", "연락처")}</td>
-                      <td className="p-2 font-mono">{reportModalCase.contact_phone || '-'}</td>
+                      <td className="p-2 font-mono">{editMode ? <input type="text" value={ef.contact_phone} onChange={e => setEf({ ...ef, contact_phone: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.contact_phone || '-')}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Contact person", "담당자")}</td>
-                      <td className="p-2 border-r border-slate-900">{reportModalCase.contact_person || '-'}</td>
+                      <td className="p-2 border-r border-slate-900">{editMode ? <input type="text" value={ef.contact_person} onChange={e => setEf({ ...ef, contact_person: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.contact_person || '-')}</td>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("E-mail", "이메일")}</td>
-                      <td className="p-2 font-mono">{reportModalCase.email || '-'}</td>
+                      <td className="p-2 font-mono">{editMode ? <input type="email" value={ef.email} onChange={e => setEf({ ...ef, email: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.email || '-')}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Product / Symptom", "제품 / 증상")}</td>
                       <td colSpan={3} className="p-2">
-                        <strong>{R("Product", "제품")}:</strong> {reportModalCase.product_model || '-'} / <strong>{R("Symptom", "증상")}:</strong> {reportModalCase.symptom || reportModalCase.issue_description}
+                        <div className="flex items-center gap-1 flex-wrap"><strong>{R("Product", "제품")}:</strong> {reportModalCase.product_model || '-'} / <strong>{R("Symptom", "증상")}:</strong> <span className="flex-1 min-w-[200px]">{editMode ? <input type="text" value={ef.symptom} onChange={e => setEf({ ...ef, symptom: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.symptom || reportModalCase.issue_description)}</span></div>
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Problem description", "문제 상세")}</td>
-                      <td colSpan={3} className="p-2 h-16 align-top">
-                        {reportModalCase.problem_description || '-'}
+                      <td colSpan={3} className="p-2 h-16 align-top whitespace-pre-line">
+                        {editMode ? <textarea rows={4} value={ef.problem_description} onChange={e => setEf({ ...ef, problem_description: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.problem_description || '-')}
                       </td>
                     </tr>
                     <tr>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Remark", "비고")}</td>
-                      <td colSpan={3} className="p-2">{reportModalCase.remark || '-'}</td>
+                      <td colSpan={3} className="p-2">{editMode ? <input type="text" value={ef.remark} onChange={e => setEf({ ...ef, remark: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.remark || '-')}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -2772,7 +2674,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   <tbody>
                     <tr className="border-b border-slate-900">
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Reviewer", "검토자")}</td>
-                      <td className="p-2 font-bold border-r border-slate-900">{reportModalCase.reviewer || '-'}</td>
+                      <td className="p-2 font-bold border-r border-slate-900">{editMode ? <input type="text" value={ef.reviewer} onChange={e => setEf({ ...ef, reviewer: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.reviewer || '-')}</td>
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Reviewer date", "검토일")}</td>
                       <td className="p-2 font-mono">{reportModalCase.created_at?.slice(0, 10) || '-'}</td>
                     </tr>
@@ -2781,15 +2683,15 @@ const handleLogin = async (e: React.FormEvent) => {
                       <td colSpan={3} className="p-2">
                         <div className="flex gap-6 items-center">
                           <label className="flex items-center gap-1">
-                            <input type="checkbox" checked={reportModalCase.classification !== 'warranty in' && reportModalCase.classification !== 'ETC'} readOnly />
+                            <input type="checkbox" checked={editMode ? ef.classification === 'warranty out' : (reportModalCase.classification !== 'warranty in' && reportModalCase.classification !== 'ETC')} readOnly={!editMode} onChange={() => editMode && setEf({ ...ef, classification: 'warranty out' })} />
                             <span>{R("warranty out", "유상 (Warranty Out)")}</span>
                           </label>
                           <label className="flex items-center gap-1">
-                            <input type="checkbox" checked={reportModalCase.classification === 'warranty in'} readOnly />
+                            <input type="checkbox" checked={(editMode ? ef.classification : reportModalCase.classification) === 'warranty in'} readOnly={!editMode} onChange={() => editMode && setEf({ ...ef, classification: 'warranty in' })} />
                             <span>{R("warranty in", "무상 (Warranty In)")}</span>
                           </label>
                           <label className="flex items-center gap-1">
-                            <input type="checkbox" checked={reportModalCase.classification === 'ETC'} readOnly />
+                            <input type="checkbox" checked={(editMode ? ef.classification : reportModalCase.classification) === 'ETC'} readOnly={!editMode} onChange={() => editMode && setEf({ ...ef, classification: 'ETC' })} />
                             <span>{R("ETC", "기타")}</span>
                           </label>
                         </div>
@@ -2798,33 +2700,45 @@ const handleLogin = async (e: React.FormEvent) => {
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("MSM Code", "MSM 코드")}</td>
                       <td colSpan={3} className="p-2 font-mono font-bold text-blue-900">
-                        
+                        {editMode ? (
+                          <div className="flex flex-wrap gap-2 items-center font-sans">
+                            <span>{t("대표증상원인:")}</span>
+                            <select value={ef.cause_code} onChange={e => setEf({ ...ef, cause_code: e.target.value })} className="border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs">
+                              {CAUSE_CLASSIFICATIONS.map(c => <option key={c.code} value={c.code}>[{c.code}] {t(c.label)}</option>)}
+                            </select>
+                            <span>{t("대표처리구분 (ASCODE)")}:</span>
+                            <select value={ef.action_code} onChange={e => setEf({ ...ef, action_code: e.target.value })} className="border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs">
+                              {ACTION_CLASSIFICATIONS.map(a => <option key={a.code} value={a.code}>[{a.code}] {t(a.label)}</option>)}
+                            </select>
+                          </div>
+                        ) : <>
                         {t("대표증상원인:")}{' '}{t(CAUSE_CLASSIFICATIONS.find(x => x.code === reportModalCase.cause_code)?.label || reportModalCase.cause_code || "미분류")} [{reportModalCase.cause_code || 'X'}{t("] | 대표처리구분:")}{' '}{t(ACTION_CLASSIFICATIONS.find(x => x.code === reportModalCase.action_code)?.label || reportModalCase.action_code || "미결정")} [{reportModalCase.action_code || 'PC00'}]
+                        </>}
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Cause analysis", "원인 분석")}</td>
-                      <td colSpan={3} className="p-2 font-medium">
-                        {reportModalCase.cause_analysis || '-'}
+                      <td colSpan={3} className="p-2 font-medium whitespace-pre-line">
+                        {editMode ? <textarea rows={3} value={ef.cause_analysis} onChange={e => setEf({ ...ef, cause_analysis: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.cause_analysis || '-')}
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair information", "수리 내용")}</td>
                       <td colSpan={3} className="p-2 h-44 align-top whitespace-pre-line leading-relaxed">
-                        {reportModalCase.repair_info || '-'}
+                        {editMode ? <textarea rows={9} value={ef.repair_info} onChange={e => setEf({ ...ef, repair_info: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.repair_info || '-')}
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair period", "수리 기간")}</td>
-                      <td className="p-2 font-mono border-r border-slate-900">{reportModalCase.repair_period || '-'}</td>
+                      <td className="p-2 font-mono border-r border-slate-900">{editMode ? <input type="text" value={ef.repair_period} onChange={e => setEf({ ...ef, repair_period: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.repair_period || '-')}</td>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Processing date", "처리일")}</td>
-                      <td className="p-2 font-mono">{reportModalCase.processing_date || '-'}</td>
+                      <td className="p-2 font-mono">{editMode ? <input type="date" value={ef.processing_date} onChange={e => setEf({ ...ef, processing_date: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.processing_date || '-')}</td>
                     </tr>
                     <tr>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair cost", "수리비")}</td>
-                      <td className="p-2 font-mono font-bold border-r border-slate-900">₩{Number(reportModalCase.repair_cost || 0).toLocaleString()}</td>
+                      <td className="p-2 font-mono font-bold border-r border-slate-900">{editMode ? <input type="number" value={ef.repair_cost} onChange={e => setEf({ ...ef, repair_cost: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (`₩${Number(reportModalCase.repair_cost || 0).toLocaleString()}`)}</td>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Inspector", "최종검수자")}</td>
-                      <td className="p-2 font-bold">{reportModalCase.inspector || '-'}</td>
+                      <td className="p-2 font-bold">{editMode ? <input type="text" value={ef.inspector} onChange={e => setEf({ ...ef, inspector: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.inspector || '-')}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -2840,24 +2754,30 @@ const handleLogin = async (e: React.FormEvent) => {
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Linkage", "연계 구분")}</td>
                       <td colSpan={3} className="p-2">
                         <div className="flex gap-6 items-center">
-                          <label className="flex items-center gap-1"><input type="checkbox" checked={!reportModalCase.link_complaint && !reportModalCase.link_mr} readOnly /><span>{R("Simple case", "단순건")}</span></label>
-                          <label className="flex items-center gap-1"><input type="checkbox" checked={!!reportModalCase.link_complaint} readOnly /><span>{R("Customer complaint", "고객불만")}</span></label>
-                          <label className="flex items-center gap-1"><input type="checkbox" checked={!!reportModalCase.link_mr} readOnly /><span>MR</span></label>
+                          <label className="flex items-center gap-1"><input type="checkbox" checked={!linkedDocs.some(d => caseDocIds.includes(d.id))} readOnly /><span>{R("Simple case", "단순건")}</span></label>
+                          <label className="flex items-center gap-1"><input type="checkbox" checked={linkedDocs.some(d => caseDocIds.includes(d.id) && d.doc_type === 'complaint')} readOnly /><span>{R("Customer complaint", "고객불만")}</span></label>
+                          <label className="flex items-center gap-1"><input type="checkbox" checked={linkedDocs.some(d => caseDocIds.includes(d.id) && d.doc_type === 'mr')} readOnly /><span>MR</span></label>
                         </div>
                       </td>
                     </tr>
-                    {reportModalCase.link_complaint && (
-                      <tr className="border-b border-slate-900">
-                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Complaint No.", "고객불만 접수번호")}</td>
-                        <td className="p-2 font-mono font-bold border-r border-slate-900 w-40">{reportModalCase.complaint_ref || '-'}</td>
-                        <td colSpan={2} className="p-2 whitespace-pre-line">{reportModalCase.complaint_summary || '-'}</td>
+                    {linkedDocs.filter(d => caseDocIds.includes(d.id)).map(d => (
+                      <tr key={d.id} className="border-b border-slate-900">
+                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{d.doc_type === 'mr' ? R("MR No.", "MR 번호") : R("Complaint No.", "고객불만 접수번호")}</td>
+                        <td className="p-2 font-mono font-bold border-r border-slate-900 w-40">
+                          <button onClick={() => setDocViewer(d)} className="text-blue-700 hover:underline print:text-slate-900 print:no-underline">{d.doc_no}</button>
+                        </td>
+                        <td colSpan={2} className="p-2">
+                          <span className="font-bold">{d.title}</span>
+                          {d.status && <span className="ml-2 text-[10px] border border-slate-300 rounded px-1.5 py-0.5">{t(d.status)}</span>}
+                          {d.files?.length > 0 && <button onClick={() => setDocViewer(d)} className="ml-2 text-[10px] text-blue-600 hover:underline print:hidden">📎 {d.files.length}{t("개 첨부 보기")}</button>}
+                        </td>
                       </tr>
-                    )}
-                    {reportModalCase.link_mr && (
+                    ))}
+                    {/* 연계 이력이 문서 등록 전 방식(번호만 입력)인 경우 */}
+                    {caseDocIds.length === 0 && (reportModalCase.complaint_ref || reportModalCase.mr_ref) && (
                       <tr className="border-b border-slate-900">
-                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("MR No.", "MR 번호")}</td>
-                        <td className="p-2 font-mono font-bold border-r border-slate-900 w-40">{reportModalCase.mr_ref || '-'}</td>
-                        <td colSpan={2} className="p-2 whitespace-pre-line">{reportModalCase.mr_summary || '-'}</td>
+                        <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Ref. No.", "참조 번호")}</td>
+                        <td colSpan={3} className="p-2 font-mono">{[reportModalCase.complaint_ref, reportModalCase.mr_ref].filter(Boolean).join(' / ')}</td>
                       </tr>
                     )}
                     <tr>
@@ -2867,6 +2787,14 @@ const handleLogin = async (e: React.FormEvent) => {
                   </tbody>
                 </table>
               </div>
+
+              {/* 🔗 연계 추가/해제 (편집 중이거나 결재권자, 승인 전) */}
+              {(editMode || isQaApprover) && reportModalCase.qa_status !== 'approved' && (
+                <div className="mt-3 print:hidden">
+                  <LinkPicker docs={linkedDocs} linkedIds={caseDocIds} onAdd={addCaseLink} onRemove={removeCaseLink}
+                    onCreate={() => setDocEditor({ target: 'case' })} onOpen={d => setDocViewer(d)} />
+                </div>
+              )}
 
               {/* 결재란: 작성 / 검토 / 품질보증 승인 */}
               <div className="flex justify-end mt-6">
@@ -2899,6 +2827,24 @@ const handleLogin = async (e: React.FormEvent) => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* 📎 고객불만 / MR 보기 · 등록 */}
+      {docViewer && (
+        <DocViewerModal doc={docViewer} onClose={() => setDocViewer(null)}
+          onEdit={() => { setDocEditor({ initial: docViewer, target: 'none' }); setDocViewer(null) }}
+          onOpenCase={openCaseById} />
+      )}
+      {docEditor && (
+        <DocEditorModal initial={docEditor.initial} onClose={() => setDocEditor(null)}
+          onSaved={async d => {
+            const target = docEditor.target
+            setDocEditor(null)
+            await loadAllData()
+            if (target === 'case' && reportModalCase && !caseDocIds.includes(d.id)) await addCaseLink(d.id)
+            else if (target === 'new') setNewLinkIds(ids => ids.includes(d.id) ? ids : [...ids, d.id])
+            else setDocViewer(d)
+          }} />
       )}
 
       {/* 중복 리포트 모달 */}
