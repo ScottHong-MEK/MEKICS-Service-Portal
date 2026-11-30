@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { supabase } from './lib/supabase'
 import * as XLSX from 'xlsx'
@@ -10,6 +10,7 @@ import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { MrFormModal, isTempMrNo } from './components/MrForm'
 import { CommentThread } from './components/Comments'
+import { pickName, pickPosition } from './lib/names'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
@@ -308,7 +309,7 @@ export default function Dashboard() {
   // 일괄 결재 체크 가능: 결재 대기 + 아직 상신 전(미상신/반려) — 상신 전 건은 결재권자가 상신과 동시에 결재
   const canBulkSelect = (st?: string) => canActOn(st) || !st || st === 'none' || st === 'rejected'
   // 레포트 서명란 (이름 / 직책 / 서명 이미지)
-  const [sigCards, setSigCards] = useState<Record<string, { full_name: string; position: string | null; signature: string | null }>>({})
+  const [sigCards, setSigCards] = useState<Record<string, { full_name: string; name_en?: string | null; position: string | null; signature: string | null }>>({})
   const [reportWide, setReportWide] = useState(false)
 
   // 🔗 연계 구분 + ✅ QA 결재
@@ -334,8 +335,12 @@ export default function Dashboard() {
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([])
   // ✏️ 접수 내용 수정 + 📝 수정 이력
   const [caseHistory, setCaseHistory] = useState<any[]>([])
-  const [userNames, setUserNames] = useState<Record<string, string>>({})
-  const whoName = (uid?: string | null) => (uid && (userNames[uid] || sigCards[uid]?.full_name)) || (uid ? uid.slice(0, 8) : '-')
+  const [profileList, setProfileList] = useState<any[]>([])
+  // 이름 표시: 한국어 → 한글 이름, EN → 영문 이름
+  const userNames = useMemo<Record<string, string>>(() => Object.fromEntries(profileList.map((x: any) => [x.user_id, pickName(x, lang)])), [profileList, lang])
+  const [myProfile, setMyProfile] = useState<any>(null)
+  const myDisplay = myProfile ? `${pickName(myProfile, lang)}${pickPosition(myProfile.position, lang) ? ' ' + pickPosition(myProfile.position, lang) : ''}` : ''
+  const whoName = (uid?: string | null) => (uid && (userNames[uid] || (sigCards[uid] ? pickName(sigCards[uid], lang) : ''))) || (uid ? uid.slice(0, 8) : '-')
   const fmtDT = (v?: string | null) => v ? new Date(v).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'
 
   const [reportModalCase, setSelectedReportCase] = useState<any>(null)
@@ -529,10 +534,11 @@ const handleLogin = async (e: React.FormEvent) => {
       setMyLevel((me?.approval_level as any) || 'none')
       setMyPosition(me?.position || '')
       setMyDept(me?.department || '')
-      setMyName(me?.full_name || user.email || '')
+      setMyName(me?.full_name || me?.name_en || user.email || '')   // 문서에 기록되는 이름 (한글 우선)
+      setMyProfile(me ? { ...me, email: user.email } : { email: user.email })
       // 수정자 이름 표시용 (본사 계정은 전체 프로필 조회 가능)
-      const { data: profs } = await supabase.from('profiles').select('user_id, full_name, email')
-      if (profs) setUserNames(Object.fromEntries(profs.map((x: any) => [x.user_id, x.full_name || x.email])))
+      const { data: profs } = await supabase.from('profiles').select('*')
+      if (profs) setProfileList(profs)
     }
     // Supabase 1회 조회 1,000건 제한 → fetchAll 로 끝까지 가져옴
     try {
@@ -915,14 +921,14 @@ const handleLogin = async (e: React.FormEvent) => {
   }
   const renderSignBox = (uid?: string | null, fallbackName?: string | null) => {
     const card = uid ? sigCards[uid] : undefined
-    const name = card?.full_name || fallbackName
+    const name = (card ? pickName(card, lang) : '') || fallbackName
     if (!name) return null
     return (
       <div className="flex flex-col items-center justify-center leading-tight">
         {card?.signature
           ? <img src={card.signature} alt="sign" className="h-10 max-w-[110px] object-contain" />
           : <span className="font-bold text-[12px] py-2">{name}</span>}
-        <span className="text-[9px] text-slate-600">{name}{card?.position ? ` ${card.position}` : ''}</span>
+        <span className="text-[9px] text-slate-600">{name}{card?.position ? ` ${pickPosition(card.position, lang)}` : ''}</span>
       </div>
     )
   }
@@ -1478,7 +1484,7 @@ const handleLogin = async (e: React.FormEvent) => {
           
           <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3">
             <span className="bg-blue-600/30 text-blue-300 text-[10px] font-bold px-2 py-0.5 rounded border border-blue-500/30">
-              {myName || session.user.email?.split('@')[0]}{myPosition ? ` ${myPosition}` : ''}
+              {myDisplay || myName || session.user.email?.split('@')[0]}
             </span>
             <div className="flex items-center gap-2">
               <Link href="/mypage" className="text-[11px] text-slate-300 hover:text-white underline font-medium">{t("👤 마이페이지")}</Link>
@@ -2539,7 +2545,7 @@ const handleLogin = async (e: React.FormEvent) => {
             <div className="flex justify-between items-center mb-6">
               <div>
                 <h3 className="text-2xl font-black text-slate-800 flex items-center gap-3">{t("🛠️ 신규 서비스 접수")}</h3>
-                <p className="text-xs text-slate-500 mt-1">{t("접수자")}: <b className="text-slate-700">{myName}{myPosition ? ` ${myPosition}` : ''}</b> · {t("로그인한 계정으로 자동 기록됩니다.")}</p>
+                <p className="text-xs text-slate-500 mt-1">{t("접수자")}: <b className="text-slate-700">{myDisplay || myName}</b> · {t("로그인한 계정으로 자동 기록됩니다.")}</p>
               </div>
               <button onClick={() => setShowNewServiceModal(false)} className="flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
             </div>
@@ -2760,7 +2766,7 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="bg-emerald-50 p-6 rounded-2xl border border-emerald-200 mb-6 space-y-4 text-sm print:hidden">
                 <div className="flex items-center justify-between">
                   <h4 className="font-black text-emerald-900 text-base">{t("✅ 품질보증그룹 결재")}</h4>
-                  <span className="text-xs text-emerald-800">{t("결재자")}: <b>{myName}{myPosition ? ` ${myPosition}` : ''}</b> · {isFinalApprover ? t("최종 승인 권한") : t("검토 권한")}</span>
+                  <span className="text-xs text-emerald-800">{t("결재자")}: <b>{myDisplay || myName}</b> · {isFinalApprover ? t("최종 승인 권한") : t("검토 권한")}</span>
                 </div>
                 <p className="text-xs text-emerald-800">{t("레포트 아래 '연계 이력'에서 고객불만/MR 연계를 확인(필요 시 추가·해제)한 뒤 승인 또는 반려하세요.")}</p>
                 <div>
@@ -2835,7 +2841,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Registered by", "접수자")}</td>
-                      <td colSpan={3} className="p-2 font-bold">{reportModalCase.created_by ? `${whoName(reportModalCase.created_by)}${sigCards[reportModalCase.created_by]?.position ? ' ' + sigCards[reportModalCase.created_by]?.position : ''}` : '-'}</td>
+                      <td colSpan={3} className="p-2 font-bold">{reportModalCase.created_by ? `${whoName(reportModalCase.created_by)}${sigCards[reportModalCase.created_by]?.position ? ' ' + pickPosition(sigCards[reportModalCase.created_by]?.position, lang) : ''}` : '-'}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Name of Hospital", "병원명")}</td>

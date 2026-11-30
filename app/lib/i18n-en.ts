@@ -721,4 +721,8 @@ export const en: Record<string, string> = {
   '건은 상신과 동시에 결재됩니다.': ' item(s) will be submitted and decided at once.',
   '결재 가능한 건 전체 선택 (결재 대기 + 상신 전)': 'Select all actionable (pending + not submitted)',
   '상신 전(미상신) 건도 체크하면 상신과 동시에 결재됩니다.': 'Unsubmitted items can be checked too; they are submitted and decided at once.',
+  '한글 이름': 'Korean name',
+  '영문 이름': 'English name',
+  '예: 홍길동': 'e.g. 홍길동',
+  '한국어 화면에는 한글 이름, EN 화면에는 영문 이름이 표시됩니다. 한쪽만 입력하면 그 이름으로 표시됩니다.': 'The Korean screen shows the Korean name and the EN screen shows the English name. If only one is entered, that one is shown everywhere.',
 }
