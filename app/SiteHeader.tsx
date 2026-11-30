@@ -12,6 +12,9 @@ export default function SiteHeader() {
       </Link>
       <div className="flex items-center gap-2">
         <LanguageToggle />
+        <Link href="/mypage" className="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg border border-slate-700 font-semibold transition">
+          {t('👤 마이페이지')}
+        </Link>
         <Link href="/admin" className="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg border border-slate-700 font-semibold transition flex items-center gap-1">
           {t('⚙️ 관리자 설정')}
         </Link>

@@ -18,6 +18,13 @@ import {
 
 const ROLES = Object.keys(ROLE_LABELS) as Role[];
 const isDealerRole = (r: string | null) => !!r && r.startsWith('dealer_');
+// 결재 권한: 검토(팀원) → 레포트 '검토' 칸 서명 / 최종 승인(그룹장·팀장) → '승인' 칸 서명
+const LEVELS = [
+  { v: 'none', label: '결재 권한 없음' },
+  { v: 'review', label: '검토 (팀원)' },
+  { v: 'final', label: '최종 승인 (그룹장/팀장)' },
+] as const;
+type Level = 'none' | 'review' | 'final';
 
 export default function AdminClient() {
   const { t } = useLang();
@@ -33,7 +40,9 @@ export default function AdminClient() {
   const [createMsg, setCreateMsg] = useState('');
 
   // 권한 편집 중인 행
-  const [editing, setEditing] = useState<{ id: string; role: Role; dealer_code: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; role: Role; dealer_code: string; position: string; approval_level: Level } | null>(null);
+  // 직책 / 결재 권한 (profiles 테이블에서 직접 조회 — 관리자 권한)
+  const [extra, setExtra] = useState<Record<string, { position: string | null; approval_level: Level }>>({});
 
   const loadUsers = async () => {
     setListLoading(true);
@@ -41,6 +50,8 @@ export default function AdminClient() {
     const res = await getUserList();
     if (res.success) setUsers(res.users);
     else setListError(res.message);
+    const { data: profs } = await supabase.from('profiles').select('user_id, position, approval_level');
+    if (profs) setExtra(Object.fromEntries(profs.map((p: any) => [p.user_id, { position: p.position, approval_level: p.approval_level || 'none' }])));
     setListLoading(false);
   };
 
@@ -95,6 +106,9 @@ export default function AdminClient() {
   const handleSaveRole = async () => {
     if (!editing) return;
     if (isDealerRole(editing.role) && !editing.dealer_code) return alert(t("대리점 계정은 대리점을 선택하세요."));
+    const { error } = await supabase.from('profiles')
+      .update({ position: editing.position.trim() || null, approval_level: editing.approval_level }).eq('user_id', editing.id);
+    if (error) return alert(`${t("직책/결재 권한 저장 실패")}: ${error.message}`);
     const ok = await run(() => updateUserRole(editing.id, editing.role, isDealerRole(editing.role) ? editing.dealer_code : null));
     if (ok) setEditing(null);
   };
@@ -192,13 +206,15 @@ export default function AdminClient() {
                   <th className="p-3">{t("이름")}</th>
                   <th className="p-3">{t("역할")}</th>
                   <th className="p-3">{t("대리점")}</th>
+                  <th className="p-3">{t("직책")}</th>
+                  <th className="p-3">{t("결재 권한")}</th>
                   <th className="p-3">{t("최근 로그인")}</th>
                   <th className="p-3 text-center">{t("관리")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-700">
-                {listLoading && <tr><td colSpan={6} className="p-6 text-center text-slate-400 text-xs">{t("불러오는 중...")}</td></tr>}
-                {!listLoading && !listError && visible.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-slate-400 text-xs">{t("계정이 없습니다.")}</td></tr>}
+                {listLoading && <tr><td colSpan={8} className="p-6 text-center text-slate-400 text-xs">{t("불러오는 중...")}</td></tr>}
+                {!listLoading && !listError && visible.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-slate-400 text-xs">{t("계정이 없습니다.")}</td></tr>}
                 {visible.map(u => {
                   const isEditing = editing?.id === u.id;
                   return (
@@ -228,6 +244,22 @@ export default function AdminClient() {
                           <span className="text-slate-300">{isDealerRole(u.role) ? dealerName(u.dealer_code) : '-'}</span>
                         )}
                       </td>
+                      <td className="p-3 text-xs">
+                        {isEditing ? (
+                          <input value={editing.position} onChange={e => setEditing({ ...editing, position: e.target.value })} placeholder={t("예: 그룹장")} className="bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-xs w-24" />
+                        ) : <span className="text-slate-300">{extra[u.id]?.position || '-'}</span>}
+                      </td>
+                      <td className="p-3 text-xs">
+                        {isEditing ? (
+                          <select value={editing.approval_level} onChange={e => setEditing({ ...editing, approval_level: e.target.value as Level })} className="bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-xs">
+                            {LEVELS.map(l => <option key={l.v} value={l.v}>{t(l.label)}</option>)}
+                          </select>
+                        ) : (
+                          <span className={`px-2 py-0.5 rounded font-bold border ${extra[u.id]?.approval_level === 'final' ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : extra[u.id]?.approval_level === 'review' ? 'bg-sky-950 text-sky-300 border-sky-800' : 'text-slate-500 border-slate-700'}`}>
+                            {t(LEVELS.find(l => l.v === (extra[u.id]?.approval_level || 'none'))!.label)}
+                          </span>
+                        )}
+                      </td>
                       <td className="p-3 text-slate-400 text-xs font-mono">{u.last_sign_in_at?.slice(0, 10) || '-'}</td>
                       <td className="p-3">
                         <div className="flex justify-center gap-1.5">
@@ -238,7 +270,7 @@ export default function AdminClient() {
                             </>
                           ) : (
                             <>
-                              <button onClick={() => setEditing({ id: u.id, role: (u.role || 'hq_engineer') as Role, dealer_code: u.dealer_code || '' })} disabled={busy} className="bg-violet-600/80 hover:bg-violet-500 text-xs px-3 py-1.5 rounded-lg font-bold">{t("🛡️ 권한")}</button>
+                              <button onClick={() => setEditing({ id: u.id, role: (u.role || 'hq_engineer') as Role, dealer_code: u.dealer_code || '', position: extra[u.id]?.position || '', approval_level: extra[u.id]?.approval_level || 'none' })} disabled={busy} className="bg-violet-600/80 hover:bg-violet-500 text-xs px-3 py-1.5 rounded-lg font-bold">{t("🛡️ 권한/결재")}</button>
                               <button onClick={() => handlePassword(u)} disabled={busy} className="bg-blue-600/80 hover:bg-blue-500 text-xs px-3 py-1.5 rounded-lg font-bold">{t("🔑 비밀번호")}</button>
                               <button onClick={() => handleName(u)} disabled={busy} className="bg-amber-600/80 hover:bg-amber-500 text-xs px-3 py-1.5 rounded-lg font-bold">{t("✏️ 이름")}</button>
                               <button onClick={() => handleDisable(u)} disabled={busy} className={`${u.disabled ? 'bg-slate-600 hover:bg-slate-500' : 'bg-rose-600/80 hover:bg-rose-500'} text-xs px-3 py-1.5 rounded-lg font-bold`}>
