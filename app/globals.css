@@ -30,7 +30,7 @@ body {
   @page { size: A4; margin: 0; }
   body.print-mr > *:not(#mr-root) { display: none !important; }
   body.print-mr #mr-root { position: static !important; overflow: visible !important; }
-  body.print-mr .mr-page { break-after: page; margin: 0 !important; min-height: 296mm; }
-  body.print-mr .mr-page:last-child { break-after: auto; }
+  body.print-mr .mr-page { margin: 0 !important; height: 296mm; min-height: 0 !important; overflow: hidden; }
+  body.print-mr .mr-page + .mr-page { break-before: page; }
   body.print-mr * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
