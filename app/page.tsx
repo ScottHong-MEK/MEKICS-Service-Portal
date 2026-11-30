@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { supabase } from './lib/supabase'
 import * as XLSX from 'xlsx'
 import { fetchAll, chunk } from './lib/fetchAll'
+import { uploadCaseMedia, isVideoUrl, storagePathFromUrl, MEDIA_BUCKET, MAX_VIDEO_MB } from './lib/media'
 import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
@@ -40,7 +41,7 @@ const FIELD_LABELS: Record<string, string> = {
   reviewer: '검토자', inspector: '검수자', processing_date: '처리일',
   link_complaint: '고객불만 연계', complaint_ref: '고객불만 접수번호', complaint_summary: '고객불만 내용',
   link_mr: 'MR 연계', mr_ref: 'MR 번호', mr_summary: 'MR 내용',
-  qa_status: 'QA 결재', qa_comment: 'QA 의견',
+  qa_status: 'QA 결재', qa_comment: 'QA 의견', file_urls: '사진/동영상',
 }
 const EMPTY_INTAKE = { hospital_name: '', contact_person: '', contact_phone: '', email: '', symptom: '', problem_description: '', priority: 'Medium', remark: '' }
 
@@ -307,7 +308,8 @@ export default function Dashboard() {
   // ✏️ 레포트 양식에서 직접 수정
   const [editMode, setEditMode] = useState(false)
   const [ef, setEf] = useState<any>({})
-  const [efOrig, setEfOrig] = useState<any>({})   // 수정 전 값 (변경 여부 비교용)
+  const [efOrig, setEfOrig] = useState<any>({})
+  const [mediaBusy, setMediaBusy] = useState(false)   // 수정 전 값 (변경 여부 비교용)
   // 📎 고객불만 / MR 문서 + 연계
   const [linkedDocs, setLinkedDocs] = useState<LinkedDoc[]>([])
   const [linkCounts, setLinkCounts] = useState<Record<string, number>>({})
@@ -610,22 +612,10 @@ const handleLogin = async (e: React.FormEvent) => {
     const caseNo = `CS-${Date.now().toString().slice(-6)}`
 
     setUploadingFiles(true)
-    const uploadedUrls: string[] = []
-
-    for (const file of attachedFiles) {
-      const fileExt = file.name.split('.').pop()
-      const fileName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${fileExt}`
-      const filePath = `cases/${fileName}`
-
-      const { error } = await supabase.storage.from('service-attachments').upload(filePath, file)
-      if (!error) {
-        const { data: publicUrlData } = supabase.storage.from('service-attachments').getPublicUrl(filePath)
-        if (publicUrlData.publicUrl) uploadedUrls.push(publicUrlData.publicUrl)
-      } else {
-        console.error('파일 업로드 에러:', error.message)
-      }
-    }
+    const up = await uploadCaseMedia(attachedFiles)
+    const uploadedUrls = up.urls
     setUploadingFiles(false)
+    if (up.skipped.length) alert(`${t("올리지 못한 파일")}:\n${up.skipped.join('\n')}`)
 
     const { data: created, error } = await supabase.from('service_cases').insert([{
       case_number: caseNo,
@@ -690,6 +680,29 @@ const handleLogin = async (e: React.FormEvent) => {
     alert(submit ? t("저장 완료 — 품질보증그룹 결재가 상신되었습니다.") : t("저장되었습니다."))
     loadAllData()
     openReport(saved || { ...reportModalCase, ...patch })
+  }
+
+  // 📷 레포트 사진/동영상 추가 · 삭제 (바로 저장)
+  const addCaseMedia = async (files: File[]) => {
+    if (!reportModalCase || files.length === 0) return
+    setMediaBusy(true)
+    const up = await uploadCaseMedia(files)
+    if (up.urls.length) {
+      const { error } = await supabase.from('service_cases').update({ file_urls: [...(reportModalCase.file_urls || []), ...up.urls] }).eq('id', reportModalCase.id)
+      if (error) alert(`${t("저장 실패")}: ${error.message}`)
+    }
+    setMediaBusy(false)
+    if (up.skipped.length) alert(`${t("올리지 못한 파일")}:\n${up.skipped.join('\n')}`)
+    else if (up.savedMB >= 1) alert(`${up.urls.length}${t("개 첨부 완료")} (${t("사진 용량")} ${up.savedMB.toFixed(1)}MB ${t("절약")})`)
+    refreshOpenCase(reportModalCase.id); loadAllData()
+  }
+  const removeCaseMedia = async (url: string) => {
+    if (!reportModalCase || !confirm(t("이 첨부파일을 삭제하시겠습니까?"))) return
+    const { error } = await supabase.from('service_cases').update({ file_urls: (reportModalCase.file_urls || []).filter((u: string) => u !== url) }).eq('id', reportModalCase.id)
+    if (error) return alert(`${t("삭제 실패")}: ${error.message}`)
+    const path = storagePathFromUrl(url)
+    if (path) await supabase.storage.from(MEDIA_BUCKET).remove([path])   // 권한이 없으면 목록에서만 빠짐
+    refreshOpenCase(reportModalCase.id); loadAllData()
   }
 
   // 📎 열린 레포트의 연계 문서
@@ -838,7 +851,10 @@ const handleLogin = async (e: React.FormEvent) => {
   const changedFields = (h: any) => {
     if (h.action !== 'UPDATE' || !h.old_data || !h.new_data) return []
     return Object.keys(FIELD_LABELS).filter(k => JSON.stringify(h.old_data[k] ?? null) !== JSON.stringify(h.new_data[k] ?? null))
-      .map(k => ({ key: k, label: FIELD_LABELS[k], from: h.old_data[k], to: h.new_data[k] }))
+      .map(k => {
+        const v = (x: any) => Array.isArray(x) ? `${x.length}${t("개")}` : x
+        return { key: k, label: FIELD_LABELS[k], from: v(h.old_data[k]), to: v(h.new_data[k]) }
+      })
   }
 
   // ☑️ QA 일괄 승인 / 반려 (결재 대기 건만)
@@ -2502,6 +2518,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   <label className="block font-bold text-slate-700 mb-1.5">
                     
                     {t("📷 증상 사진 및 동영상 첨부 (다중 선택 가능)")}
+                    <span className="block text-[11px] font-normal text-slate-400 mt-0.5">{t("사진은 자동으로 줄여서 올라갑니다 (장당 약 0.3~0.8MB). 동영상은 1개당")} {MAX_VIDEO_MB}MB {t("이하")}</span>
                   </label>
                   <input 
                     type="file" 
@@ -2793,6 +2810,34 @@ const handleLogin = async (e: React.FormEvent) => {
                   </tbody>
                 </table>
               </div>
+
+              {/* 📷 사진 / 동영상 */}
+              {((reportModalCase.file_urls || []).length > 0 || editMode) && (
+                <div className="mt-6">
+                  <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0 flex items-center">
+                    {R("Photos / videos", "사진 / 동영상")} <span className="ml-1 normal-case font-normal">({(reportModalCase.file_urls || []).length})</span>
+                    {editMode && reportModalCase.qa_status !== 'approved' && (
+                      <label className={`ml-auto normal-case cursor-pointer bg-blue-600 hover:bg-blue-700 text-white rounded px-2.5 py-1 text-[11px] font-bold print:hidden ${mediaBusy ? 'opacity-50 pointer-events-none' : ''}`}>
+                        {mediaBusy ? t("업로드 중...") : t("+ 사진/동영상 추가")}
+                        <input type="file" multiple accept="image/*,video/*" className="hidden" onChange={e => { const f = Array.from(e.target.files || []) as File[]; e.target.value = ''; addCaseMedia(f) }} />
+                      </label>
+                    )}
+                  </h3>
+                  <div className="border border-slate-900 p-2 grid grid-cols-2 md:grid-cols-4 gap-2">
+                    {(reportModalCase.file_urls || []).length === 0 && <p className="col-span-full text-xs text-slate-400 p-2">{t("첨부된 사진/동영상이 없습니다.")}</p>}
+                    {(reportModalCase.file_urls || []).map((u: string, i: number) => (
+                      <div key={u} className={`relative group border border-slate-200 rounded overflow-hidden bg-slate-50 ${isVideoUrl(u) ? 'print:hidden' : ''}`}>
+                        {isVideoUrl(u)
+                          ? <video src={u} controls preload="metadata" className="w-full h-36 object-contain bg-black" />
+                          : <a href={u} target="_blank" rel="noreferrer"><img src={u} alt={`photo ${i + 1}`} loading="lazy" className="w-full h-36 object-cover" /></a>}
+                        {editMode && reportModalCase.qa_status !== 'approved' && (
+                          <button onClick={() => removeCaseMedia(u)} className="absolute top-1 right-1 bg-white/90 hover:bg-rose-600 hover:text-white text-rose-600 rounded px-1.5 text-xs font-bold print:hidden" title={t("삭제")}>✕</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="mt-6">
                 <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0">
