@@ -305,6 +305,8 @@ export default function Dashboard() {
   const isFinalApprover = myLevel === 'final'                        // 최종 승인 (그룹장 / 팀장)
   // 결재 가능한 상태: 팀원 = 결재 대기, 그룹장/팀장 = 결재 대기 + 검토 완료
   const canActOn = (st?: string) => st === 'pending' || (isFinalApprover && st === 'reviewed')
+  // 일괄 결재 체크 가능: 결재 대기 + 아직 상신 전(미상신/반려) — 상신 전 건은 결재권자가 상신과 동시에 결재
+  const canBulkSelect = (st?: string) => canActOn(st) || !st || st === 'none' || st === 'rejected'
   // 레포트 서명란 (이름 / 직책 / 서명 이미지)
   const [sigCards, setSigCards] = useState<Record<string, { full_name: string; position: string | null; signature: string | null }>>({})
   const [reportWide, setReportWide] = useState(false)
@@ -946,18 +948,27 @@ const handleLogin = async (e: React.FormEvent) => {
   const handleBulkQa = async (decision: 'reviewed' | 'approved' | 'rejected') => {
     if (!isQaApprover) return
     if (decision === 'approved' && !isFinalApprover) return
-    const targets = allServiceCases.filter(c => selectedCaseIds.includes(c.id) && canActOn(c.qa_status) && !(decision === 'reviewed' && c.qa_status === 'reviewed'))
-    if (targets.length === 0) return alert(t("결재 대기 건을 선택해 주세요."))
+    const unsubmitted = (c: any) => !c.qa_status || c.qa_status === 'none' || c.qa_status === 'rejected'
+    const targets = allServiceCases.filter(c => selectedCaseIds.includes(c.id)
+      && (decision === 'rejected' ? canActOn(c.qa_status) : canBulkSelect(c.qa_status))
+      && !(decision === 'reviewed' && c.qa_status === 'reviewed'))
+    if (targets.length === 0) return alert(decision === 'rejected' ? t("반려할 결재 대기 건을 선택해 주세요.") : t("결재 대기 건을 선택해 주세요."))
+    const toSubmit = decision === 'rejected' ? [] : targets.filter(unsubmitted)
     let comment: string | null = null
     if (decision === 'approved' || decision === 'reviewed') {
-      const summary = targets.map(c => `${c.case_number} · ${t(linkLabel(c))}`).join('\n')
+      const summary = targets.slice(0, 30).map(c => `${c.case_number} · ${t(linkLabel(c))}`).join('\n') + (targets.length > 30 ? `\n… +${targets.length - 30}` : '')
       const q = decision === 'approved' ? t("건을 일괄 승인하시겠습니까? 승인 후에는 잠깁니다.") : t("건을 일괄 검토 완료 처리하시겠습니까?")
-      if (!confirm(`${targets.length}${q}\n\n${summary}`)) return
+      const sub = toSubmit.length ? `\n(${t("상신 전 건")} ${toSubmit.length}${t("건은 상신과 동시에 결재됩니다.")})` : ''
+      if (!confirm(`${targets.length}${q}${sub}\n\n${summary}`)) return
     } else {
       comment = prompt(`${targets.length}${t("건 일괄 반려 — 반려 사유를 입력하세요")}`)
       if (!comment || !comment.trim()) return
     }
     setQaSaving(true)
+    if (toSubmit.length) {
+      const { error: subErr } = await supabase.from('service_cases').update({ qa_status: 'pending' }).in('id', toSubmit.map(c => c.id))
+      if (subErr) { setQaSaving(false); return alert(`${t("결재 처리 실패")}: ${subErr.message}`) }
+    }
     const { error } = await supabase.from('service_cases').update({
       qa_status: decision, ...(comment ? { qa_comment: comment.trim() } : {})
     }).in('id', targets.map(c => c.id))
@@ -2259,14 +2270,14 @@ const handleLogin = async (e: React.FormEvent) => {
                     </div>
                   )}
                 </div>
-                {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")}</p>}
+                {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")} {t("상신 전(미상신) 건도 체크하면 상신과 동시에 결재됩니다.")}</p>}
                 <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[500px] overflow-y-auto">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
                       <tr>{isQaApprover && (() => {
-                        const pendingVisible = visibleCases.filter(c => canActOn(c.qa_status)).map(c => c.id)
+                        const pendingVisible = visibleCases.filter(c => canBulkSelect(c.qa_status)).map(c => c.id)
                         const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
-                        return <th className="p-4"><input type="checkbox" title={t("결재 대기 건 전체 선택")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
+                        return <th className="p-4"><input type="checkbox" title={t("결재 가능한 건 전체 선택 (결재 대기 + 상신 전)")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
                       })()}<th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
                     </thead>
                     <tbody>
@@ -2276,7 +2287,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         return (
                           <tr key={sc.id} className="border-b border-slate-100 hover:bg-rose-50 transition">
                             {isQaApprover && (
-                              <td className="p-4"><input type="checkbox" disabled={!canActOn(sc.qa_status)} checked={selectedCaseIds.includes(sc.id)}
+                              <td className="p-4"><input type="checkbox" disabled={!canBulkSelect(sc.qa_status)} checked={selectedCaseIds.includes(sc.id)}
                                 onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
                             )}
                             <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}{commentCounts[sc.id] ? <span className="ml-1.5 text-[11px] font-sans font-bold text-slate-500 no-underline" title={t("댓글")}>💬{commentCounts[sc.id]}</span> : null}</td>

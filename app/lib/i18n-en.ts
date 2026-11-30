@@ -716,4 +716,9 @@ export const en: Record<string, string> = {
   '🧾 설치확인서 보기 / 수정': '🧾 View / Edit Declaration',
   '🧾 설치확인서 수정': '🧾 Edit Declaration',
   '장비 목록에 없는 시리얼입니다. 모델명을 입력하면 장비로 함께 등록됩니다.': 'This serial is not in the equipment list. Enter the model to register the equipment as well.',
+  '반려할 결재 대기 건을 선택해 주세요.': 'Select pending items to reject.',
+  '상신 전 건': 'Not yet submitted:',
+  '건은 상신과 동시에 결재됩니다.': ' item(s) will be submitted and decided at once.',
+  '결재 가능한 건 전체 선택 (결재 대기 + 상신 전)': 'Select all actionable (pending + not submitted)',
+  '상신 전(미상신) 건도 체크하면 상신과 동시에 결재됩니다.': 'Unsubmitted items can be checked too; they are submitted and decided at once.',
 }
