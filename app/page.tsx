@@ -9,6 +9,7 @@ import { uploadCaseMedia, isVideoUrl, storagePathFromUrl, MEDIA_BUCKET, MAX_VIDE
 import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { MrFormModal, isTempMrNo } from './components/MrForm'
+import { CommentThread } from './components/Comments'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -317,6 +318,7 @@ export default function Dashboard() {
   // 📎 고객불만 / MR 문서 + 연계
   const [linkedDocs, setLinkedDocs] = useState<LinkedDoc[]>([])
   const [linkCounts, setLinkCounts] = useState<Record<string, number>>({})
+  const [commentCounts, setCommentCounts] = useState<Record<string, number>>({})   // 💬 건별 댓글 수
   const [caseDocIds, setCaseDocIds] = useState<string[]>([])
   const [newLinkIds, setNewLinkIds] = useState<string[]>([])
   const [docViewer, setDocViewer] = useState<LinkedDoc | null>(null)
@@ -528,6 +530,10 @@ const handleLogin = async (e: React.FormEvent) => {
     const counts: Record<string, number> = {}
     for (const r of (linkRows || []) as any[]) counts[r.doc_id] = (counts[r.doc_id] || 0) + 1
     setLinkCounts(counts)
+    const { data: cRows } = await supabase.from('comments').select('target_id').eq('deleted', false)
+    const cc: Record<string, number> = {}
+    for (const r of (cRows || []) as any[]) cc[r.target_id] = (cc[r.target_id] || 0) + 1
+    setCommentCounts(cc)
 
     const { data: downloadData } = await supabase.from('download_files').select('*').order('id', { ascending: false })
     if (downloadData) setDownloadFiles(downloadData)
@@ -2057,7 +2063,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
           {/* 서비스 현황 */}
           {activeTab === 'links' && (
-            <DocsTab docs={linkedDocs} linkCounts={linkCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} onCreateMr={createMr} />
+            <DocsTab docs={linkedDocs} linkCounts={linkCounts} commentCounts={commentCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} onCreateMr={createMr} />
           )}
 
           {activeTab === 'service' && (
@@ -2217,7 +2223,7 @@ const handleLogin = async (e: React.FormEvent) => {
                               <td className="p-4"><input type="checkbox" disabled={!canActOn(sc.qa_status)} checked={selectedCaseIds.includes(sc.id)}
                                 onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
                             )}
-                            <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}</td>
+                            <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}{commentCounts[sc.id] ? <span className="ml-1.5 text-[11px] font-sans font-bold text-slate-500 no-underline" title={t("댓글")}>💬{commentCounts[sc.id]}</span> : null}</td>
                             <td className="p-4 font-mono font-bold text-blue-700 cursor-pointer hover:underline" onClick={() => handleSearch(undefined, sc.serial_number)}>{sc.serial_number}</td>
                             <td className="p-4 font-bold text-slate-800">{sc.hospital_name || '-'}</td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{causeLabel}</span></td>
@@ -2990,6 +2996,9 @@ const handleLogin = async (e: React.FormEvent) => {
                 <span className="font-bold text-slate-800">MEKICS Co., Ltd.</span>
               </div>
             </div>
+
+            {/* 💬 건별 댓글 */}
+            <CommentThread targetType="case" targetId={reportModalCase.id} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} className="mt-6" />
           </div>
         </div>
       )}
@@ -2998,11 +3007,11 @@ const handleLogin = async (e: React.FormEvent) => {
       {docViewer && (
         <DocViewerModal doc={docViewer} onClose={() => setDocViewer(null)}
           onEdit={() => { setDocEditor({ initial: docViewer, target: 'none' }); setDocViewer(null) }}
-          onOpenCase={openCaseById}
+          onOpenCase={openCaseById} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'}
           onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }} />
       )}
       {mrDoc && (
-        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames}
+        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'}
           onClose={() => { setMrDoc(null); loadAllData() }}
           onSaved={() => loadAllData()} />
       )}

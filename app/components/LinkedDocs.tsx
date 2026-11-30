@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
 import { MR_STATUSES, isTempMrNo } from './MrForm'
+import { CommentThread } from './Comments'
 
 export type DocFile = { name: string; path: string; size: number; type: string }
 export type LinkedDoc = {
@@ -239,8 +240,9 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved, canAssi
 // ------------------------------------------------------------------
 // 보기 (내용 + 첨부 미리보기 + 연계된 서비스 이력)
 // ------------------------------------------------------------------
-export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr }: {
+export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myUserId, isAdmin }: {
   doc: LinkedDoc; onClose: () => void; onEdit?: () => void; onOpenCase?: (caseId: string) => void; onOpenMr?: () => void
+  myUserId?: string | null; isAdmin?: boolean
 }) {
   const { t } = useLang()
   const [urls, setUrls] = useState<Record<string, string>>({})
@@ -323,6 +325,8 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr }: {
             </table>
           )}
         </div>
+        {/* 💬 건별 댓글 */}
+        <CommentThread targetType="doc" targetId={doc.id} myUserId={myUserId} isAdmin={isAdmin} />
       </div>
     </div>
   )
@@ -331,8 +335,8 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr }: {
 // ------------------------------------------------------------------
 // 목록 탭
 // ------------------------------------------------------------------
-export function DocsTab({ docs, linkCounts, onCreate, onOpen, onCreateMr }: {
-  docs: LinkedDoc[]; linkCounts: Record<string, number>; onCreate: () => void; onOpen: (d: LinkedDoc) => void; onCreateMr?: () => void
+export function DocsTab({ docs, linkCounts, commentCounts = {}, onCreate, onOpen, onCreateMr }: {
+  docs: LinkedDoc[]; linkCounts: Record<string, number>; commentCounts?: Record<string, number>; onCreate: () => void; onOpen: (d: LinkedDoc) => void; onCreateMr?: () => void
 }) {
   const { t } = useLang()
   const [type, setType] = useState<'all' | 'complaint' | 'mr'>('all')
@@ -372,7 +376,7 @@ export function DocsTab({ docs, linkCounts, onCreate, onOpen, onCreateMr }: {
               <tr key={d.id} onClick={() => onOpen(d)} className="border-t border-slate-100 hover:bg-blue-50 cursor-pointer">
                 <td className="p-3"><DocTypeBadge type={d.doc_type} /></td>
                 <td className={`p-3 font-mono font-bold ${d.doc_type === 'mr' && isTempMrNo(d.doc_no) ? 'text-amber-600 text-xs' : 'text-blue-700'}`}>{t(showNo(d))}</td>
-                <td className="p-3 max-w-md truncate">{d.title}{d.doc_type === 'mr' && d.form && Object.keys(d.form).length > 0 && <span className="ml-2 text-[10px] bg-violet-50 text-violet-700 border border-violet-200 rounded px-1.5">{t('양식')}{d.form?.signs?.approved ? ' ✔' : ''}</span>}</td>
+                <td className="p-3 max-w-md truncate">{d.title}{commentCounts[d.id] ? <span className="ml-2 text-[11px] font-bold text-slate-500">💬{commentCounts[d.id]}</span> : null}{d.doc_type === 'mr' && d.form && Object.keys(d.form).length > 0 && <span className="ml-2 text-[10px] bg-violet-50 text-violet-700 border border-violet-200 rounded px-1.5">{t('양식')}{d.form?.signs?.approved ? ' ✔' : ''}</span>}</td>
                 <td className="p-3 font-mono text-slate-600">{d.doc_date || '-'}</td>
                 <td className="p-3">{writerOf(d) || '-'}</td>
                 <td className="p-3 font-bold">{handlerOf(d) || <span className="text-slate-300 font-normal">{t('미지정')}</span>}</td>
