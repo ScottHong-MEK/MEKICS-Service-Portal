@@ -14,7 +14,7 @@ begin;
 
 -- 1. 프로필: 직책 / 부서 / 연락처 / 결재 권한 / 서명
 alter table public.profiles
-  add column if not exists position       varchar,
+  add column if not exists "position"     varchar,
   add column if not exists department     varchar,
   add column if not exists phone          varchar,
   add column if not exists approval_level varchar not null default 'none',
@@ -116,7 +116,7 @@ end $$;
 create or replace function public.signature_cards(ids uuid[])
 returns table(user_id uuid, full_name varchar, "position" varchar, signature text)
 language sql stable security definer set search_path = public as $$
-  select p.user_id, coalesce(p.full_name, p.email), p.position, p.signature
+  select p.user_id, coalesce(p.full_name, p.email), p."position", p.signature
     from public.profiles p
    where p.user_id = any(ids) and auth.uid() is not null
 $$;
