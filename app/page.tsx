@@ -2457,8 +2457,8 @@ const handleLogin = async (e: React.FormEvent) => {
             
             <div className="flex justify-between items-center mb-6 border-b pb-4 print:hidden">
               <div className="flex items-center gap-3">
-                <h3 className="text-xl font-black text-slate-800">📄 {R("MEKICS Official Service Report", "MEKICS 서비스 레포트")}</h3>
-                <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold">{REPORT_FORM_NO[lang]}</span>
+                <h3 className="text-xl font-black text-slate-800 whitespace-nowrap">📄 {R("MEKICS Official Service Report", "MEKICS 서비스 레포트")}</h3>
+                <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold whitespace-nowrap">{REPORT_FORM_NO[lang]}</span>
               </div>
               <div className="flex items-center gap-3">
                 <span className={`px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap ${QA_STATUS[reportModalCase.qa_status || 'none'].cls}`}>{t(QA_STATUS[reportModalCase.qa_status || 'none'].label)}</span>
