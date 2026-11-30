@@ -651,4 +651,8 @@ export const en: Record<string, string> = {
   "삭제된 댓글입니다.": "This comment was deleted.",
   "댓글 입력 (Ctrl + Enter 로 등록)": "Write a comment (Ctrl + Enter to post)",
   "등록": "Post",
+  "🔎 접수번호 / 시리얼 / 병원 / 증상 검색": "🔎 Search case No. / serial / hospital / symptom",
+  "고객사명 (병원)": "Hospital / customer",
+  "문제 상세 내역": "Problem description",
+  "주요 고장 증상": "Symptom",
 }

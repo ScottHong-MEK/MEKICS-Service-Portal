@@ -52,7 +52,7 @@ export const isTempMrNo = (no?: string) => !no || no.includes('임시')
 const dot = (d?: string) => (d ? d.replace(/-/g, '.') : '')
 const sd = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }).replace(/\.\s*$/, '').replace(/\.\s/g, '/') : '')
 
-export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, userNames = [], myUserId, isAdmin }: {
+export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, userNames = [], myUserId, isAdmin, onCommentsChanged }: {
   doc: LinkedDoc & { form?: any }
   me: { name: string; department?: string | null }
   onClose: () => void
@@ -60,7 +60,7 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
   canAssignNo?: boolean          // 품질보증그룹: MR 번호 부여/수정
   nextNo?: string                // 다음 번호 제안 (MR-연도-순번)
   userNames?: string[]           // 접수 담당자 입력 도우미
-  myUserId?: string | null; isAdmin?: boolean
+  myUserId?: string | null; isAdmin?: boolean; onCommentsChanged?: () => void
 }) {
   const { t } = useLang()
   const initForm = () => {
@@ -384,7 +384,7 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
 
         {/* 💬 건별 댓글 (인쇄 안 됨) */}
         <div className="w-[210mm] mx-auto">
-          <CommentThread targetType="doc" targetId={doc.id} myUserId={myUserId} isAdmin={isAdmin} />
+          <CommentThread targetType="doc" targetId={doc.id} myUserId={myUserId} isAdmin={isAdmin} onChanged={onCommentsChanged} />
         </div>
       </div>
     </div>,
