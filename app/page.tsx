@@ -2502,10 +2502,11 @@ const handleLogin = async (e: React.FormEvent) => {
             style={{ resize: reportWide ? 'none' : 'both' }}
             className={`bg-white rounded-3xl p-6 md:p-8 shadow-2xl border border-slate-200 overflow-y-auto overflow-x-hidden min-w-[360px] min-h-[300px] print:max-w-none print:w-auto print:h-auto print:max-h-none print:overflow-visible print:shadow-none print:border-none print:rounded-none print:p-0 ${reportWide ? 'w-[98vw] h-[96vh] max-w-none' : 'w-[min(1100px,96vw)] max-w-[98vw] h-[92vh] max-h-[98vh]'}`}>
             
-            <div className="flex flex-wrap justify-between items-center gap-3 mb-6 border-b pb-4 print:hidden">
+            <div className="flex flex-col gap-3 mb-6 border-b pb-4 print:hidden">
               <div className="flex flex-wrap items-center gap-3">
                 <h3 className="text-xl font-black text-slate-800 whitespace-nowrap">📄 {R("MEKICS Official Service Report", "MEKICS 서비스 레포트")}</h3>
                 <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold whitespace-nowrap">{REPORT_FORM_NO[lang]}</span>
+                <button onClick={() => { setSelectedReportCase(null); setIsEditingReport(false); setIsEditingIntake(false); setReportWide(false); }} className="ml-auto flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
               </div>
               <div className="flex items-center gap-3">
                 {/* ✅ 결재 버튼 (권한 있는 계정만) */}
@@ -2529,7 +2530,6 @@ const handleLogin = async (e: React.FormEvent) => {
                   {t("🖨️ 인쇄 / PDF")}
                 </button>
                 <button onClick={() => setReportWide(!reportWide)} title={reportWide ? t("기본 크기") : t("화면 가득")} className="text-slate-500 hover:text-slate-800 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold whitespace-nowrap">{reportWide ? t("🗗 기본 크기") : t("⛶ 크게 보기")}</button>
-                <button onClick={() => { setSelectedReportCase(null); setIsEditingReport(false); setIsEditingIntake(false); }} className="text-slate-400 hover:text-slate-700 text-2xl font-bold ml-1">✖</button>
               </div>
             </div>
 
