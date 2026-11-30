@@ -29,6 +29,19 @@ const linkPayload = (l: LinkFields) => ({
 const linkLabel = (c: any) => c?.link_complaint && c?.link_mr ? '고객불만+MR 연계' : c?.link_complaint ? '고객불만 연계' : c?.link_mr ? 'MR 연계' : '단순건'
 const linkMissingRef = (l: LinkFields) => (l.link_complaint && !l.complaint_ref.trim()) || (l.link_mr && !l.mr_ref.trim())
 
+// 📝 수정 이력에 보여줄 항목 이름
+const FIELD_LABELS: Record<string, string> = {
+  hospital_name: '병원/대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
+  symptom: '증상', problem_description: '문제 상세', priority: '우선순위', remark: '비고', status: '상태',
+  classification: '워런티 구분', cause_code: '대표증상원인', action_code: '대표처리구분',
+  cause_analysis: '원인 분석', repair_info: '수리 내용', repair_period: '수리 기간', repair_cost: '수리비',
+  reviewer: '검토자', inspector: '검수자', processing_date: '처리일',
+  link_complaint: '고객불만 연계', complaint_ref: '고객불만 접수번호', complaint_summary: '고객불만 내용',
+  link_mr: 'MR 연계', mr_ref: 'MR 번호', mr_summary: 'MR 내용',
+  qa_status: 'QA 결재', qa_comment: 'QA 의견',
+}
+const EMPTY_INTAKE = { hospital_name: '', contact_person: '', contact_phone: '', email: '', symptom: '', problem_description: '', priority: 'Medium', remark: '' }
+
 // ✅ 품질보증그룹 결재 상태
 const QA_STATUS: Record<string, { label: string; cls: string }> = {
   none:     { label: '미상신',   cls: 'bg-slate-50 text-slate-500 border-slate-200' },
@@ -277,6 +290,15 @@ export default function Dashboard() {
   const [qaFilter, setQaFilter] = useState<'all' | 'none' | 'pending' | 'rejected' | 'approved'>('all')
   const [qaForm, setQaForm] = useState<LinkFields & { qa_comment: string }>({ ...EMPTY_LINK, qa_comment: '' })
   const [qaSaving, setQaSaving] = useState(false)
+  // ☑️ QA 일괄 결재 선택
+  const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([])
+  // ✏️ 접수 내용 수정 + 📝 수정 이력
+  const [isEditingIntake, setIsEditingIntake] = useState(false)
+  const [intakeForm, setIntakeForm] = useState(EMPTY_INTAKE)
+  const [caseHistory, setCaseHistory] = useState<any[]>([])
+  const [userNames, setUserNames] = useState<Record<string, string>>({})
+  const whoName = (uid?: string | null) => (uid && userNames[uid]) || (uid ? uid.slice(0, 8) : '-')
+  const fmtDT = (v?: string | null) => v ? new Date(v).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'
 
   const [reportModalCase, setSelectedReportCase] = useState<any>(null)
   const [isEditingReport, setIsEditingReport] = useState(false)
@@ -448,6 +470,9 @@ const handleLogin = async (e: React.FormEvent) => {
       const { data: me } = await supabase.from('profiles').select('role, full_name').eq('user_id', user.id).maybeSingle()
       setMyRole(me?.role ?? null)
       setMyName(me?.full_name || user.email || '')
+      // 수정자 이름 표시용 (본사 계정은 전체 프로필 조회 가능)
+      const { data: profs } = await supabase.from('profiles').select('user_id, full_name, email')
+      if (profs) setUserNames(Object.fromEntries(profs.map((x: any) => [x.user_id, x.full_name || x.email])))
     }
     // Supabase 1회 조회 1,000건 제한 → fetchAll 로 끝까지 가져옴
     try {
@@ -651,6 +676,12 @@ const handleLogin = async (e: React.FormEvent) => {
     setReportEditForm({ reviewer: sc.reviewer||'Scott Hong', reviewer_date: sc.created_at?.slice(0,10)||new Date().toISOString().slice(0,10), classification: sc.classification||'warranty in', cause_code: sc.cause_code||'X', action_code: sc.action_code||'PC00', cause_analysis: sc.cause_analysis||'', repair_info: sc.repair_info||'', repair_period: sc.repair_period||'', repair_cost: sc.repair_cost||0, inspector: sc.inspector||'Scott Hong', processing_date: sc.processing_date||new Date().toISOString().slice(0,10) })
     setReportLink(linkFromCase(sc))
     setQaForm({ ...linkFromCase(sc), qa_comment: sc.qa_comment || '' })
+    setIsEditingIntake(false)
+    setIntakeForm({
+      hospital_name: sc.hospital_name || '', contact_person: sc.contact_person || '', contact_phone: sc.contact_phone || '', email: sc.email || '',
+      symptom: sc.symptom || sc.issue_description || '', problem_description: sc.problem_description || '', priority: sc.priority || 'Medium', remark: sc.remark || ''
+    })
+    loadCaseHistory(sc.id)
   }
 
   // ✅ 품질보증그룹 결재: 승인 / 반려 / 승인 취소(재검토)
@@ -672,6 +703,61 @@ const handleLogin = async (e: React.FormEvent) => {
     if (error) return alert(`${t("결재 처리 실패")}: ${error.message}`)
     loadAllData()
     if (saved) openReport(saved)
+  }
+
+  // 📝 수정 이력 (audit_log: 누가 / 언제 / 무엇을)
+  const loadCaseHistory = async (caseId: any) => {
+    setCaseHistory([])
+    if (!caseId) return
+    const { data } = await supabase.from('audit_log').select('*')
+      .eq('table_name', 'service_cases').eq('row_key', String(caseId)).order('at', { ascending: false }).limit(100)
+    setCaseHistory(data || [])
+  }
+  const changedFields = (h: any) => {
+    if (h.action !== 'UPDATE' || !h.old_data || !h.new_data) return []
+    return Object.keys(FIELD_LABELS).filter(k => JSON.stringify(h.old_data[k] ?? null) !== JSON.stringify(h.new_data[k] ?? null))
+      .map(k => ({ key: k, label: FIELD_LABELS[k], from: h.old_data[k], to: h.new_data[k] }))
+  }
+
+  // ✏️ 접수 내용 수정 (승인 전까지 가능)
+  const handleSaveIntake = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!reportModalCase) return
+    if (reportModalCase.qa_status === 'approved') return alert(t("품질보증그룹 승인이 끝난 이력은 수정할 수 없습니다. QA에 승인 취소를 요청하세요."))
+    if (!intakeForm.symptom.trim()) return alert(t("증상을 입력해 주세요."))
+    const { data: saved, error } = await supabase.from('service_cases').update({
+      ...intakeForm, issue_description: intakeForm.symptom
+    }).eq('id', reportModalCase.id).select().maybeSingle()
+    if (error) return alert(`${t("저장 실패")}: ${error.message}`)
+    alert(t("접수 내용이 수정되었습니다."))
+    loadAllData()
+    if (saved) openReport(saved)
+  }
+
+  // ☑️ QA 일괄 승인 / 반려 (결재 대기 건만)
+  const handleBulkQa = async (decision: 'approved' | 'rejected') => {
+    if (!isQaApprover) return
+    const targets = allServiceCases.filter(c => selectedCaseIds.includes(c.id) && c.qa_status === 'pending')
+    if (targets.length === 0) return alert(t("결재 대기 건을 선택해 주세요."))
+    let comment: string | null = null
+    if (decision === 'approved') {
+      const missing = targets.filter(c => linkMissingRef(linkFromCase(c)))
+      if (missing.length) return alert(`${t("고객불만/MR 번호가 비어 있는 건은 개별로 확인해 주세요")}: ${missing.map(c => c.case_number).join(', ')}`)
+      const summary = targets.map(c => `${c.case_number} · ${t(linkLabel(c))}`).join('\n')
+      if (!confirm(`${targets.length}${t("건을 일괄 승인하시겠습니까? 승인 후에는 잠깁니다.")}\n\n${summary}`)) return
+    } else {
+      comment = prompt(`${targets.length}${t("건 일괄 반려 — 반려 사유를 입력하세요")}`)
+      if (!comment || !comment.trim()) return
+    }
+    setQaSaving(true)
+    const { error } = await supabase.from('service_cases').update({
+      qa_status: decision, qa_reviewer: myName, ...(comment ? { qa_comment: comment.trim() } : {})
+    }).in('id', targets.map(c => c.id))
+    setQaSaving(false)
+    if (error) return alert(`${t("결재 처리 실패")}: ${error.message}`)
+    alert(`${targets.length}${decision === 'approved' ? t("건 승인 완료") : t("건 반려 완료")}`)
+    setSelectedCaseIds([])
+    loadAllData()
   }
 
   // 🔗 연계 구분 입력 칸 (신규 접수 / 수리 입력 / QA 결재 공통)
@@ -1098,7 +1184,9 @@ const handleLogin = async (e: React.FormEvent) => {
         'QA 결재': QA_STATUS[c.qa_status || 'none']?.label || '',
         'QA 결재자': c.qa_reviewer || '',
         'QA 결재일': c.qa_reviewed_at?.slice(0, 10) || '',
-        'QA 의견': c.qa_comment || ''
+        'QA 의견': c.qa_comment || '',
+        '최종 수정자': whoName(c.updated_by || c.created_by),
+        '최종 수정일시': fmtDT(c.updated_at || c.created_at)
       }
     }))
     const wb = XLSX.utils.book_new()
@@ -1952,12 +2040,23 @@ const handleLogin = async (e: React.FormEvent) => {
                       </button>
                     )
                   })}
-                  {isQaApprover && <span className="ml-2 text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">{t("✅ 결재 권한 있음 — '결재 대기' 건을 열어 승인/반려하세요")}</span>}
+                  {isQaApprover && (
+                    <div className="ml-auto flex items-center gap-2">
+                      <span className="text-slate-500">{t("선택")} {selectedCaseIds.length}{t("건")}</span>
+                      <button disabled={qaSaving || selectedCaseIds.length === 0} onClick={() => handleBulkQa('rejected')} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-40">{t("선택 일괄 반려")}</button>
+                      <button disabled={qaSaving || selectedCaseIds.length === 0} onClick={() => handleBulkQa('approved')} className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40">{t("✅ 선택 일괄 승인")}</button>
+                    </div>
+                  )}
                 </div>
+                {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")}</p>}
                 <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[500px] overflow-y-auto">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
-                      <tr><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
+                      <tr>{isQaApprover && (() => {
+                        const pendingVisible = allServiceCases.filter(c => (qaFilter === 'all' || (c.qa_status || 'none') === qaFilter) && c.qa_status === 'pending').map(c => c.id)
+                        const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
+                        return <th className="p-4"><input type="checkbox" title={t("결재 대기 건 전체 선택")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
+                      })()}<th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
                     </thead>
                     <tbody>
                       {allServiceCases.filter(sc => qaFilter === 'all' || (sc.qa_status || 'none') === qaFilter).map((sc) => {
@@ -1965,7 +2064,11 @@ const handleLogin = async (e: React.FormEvent) => {
                         const actionLabel = ACTION_CLASSIFICATIONS.find(x => x.code === sc.action_code)?.label || sc.action_code || '미결정'
                         return (
                           <tr key={sc.id} className="border-b border-slate-100 hover:bg-rose-50 transition">
-                            <td className="p-4 font-mono font-black text-rose-600">{sc.case_number}</td>
+                            {isQaApprover && (
+                              <td className="p-4"><input type="checkbox" disabled={sc.qa_status !== 'pending'} checked={selectedCaseIds.includes(sc.id)}
+                                onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
+                            )}
+                            <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}</td>
                             <td className="p-4 font-mono font-bold text-blue-700 cursor-pointer hover:underline" onClick={() => handleSearch(undefined, sc.serial_number)}>{sc.serial_number}</td>
                             <td className="p-4 font-bold text-slate-800">{sc.hospital_name || '-'}</td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{causeLabel}</span></td>
@@ -1978,6 +2081,10 @@ const handleLogin = async (e: React.FormEvent) => {
                             </td>
                             <td className="p-4">
                               <span className={`px-2.5 py-1 rounded text-xs font-bold border ${QA_STATUS[sc.qa_status || 'none'].cls}`}>{t(QA_STATUS[sc.qa_status || 'none'].label)}</span>
+                            </td>
+                            <td className="p-4 text-xs text-slate-500">
+                              <div className="font-bold text-slate-700">{whoName(sc.updated_by || sc.created_by)}</div>
+                              <div className="font-mono">{fmtDT(sc.updated_at || sc.created_at)}</div>
                             </td>
                             <td className="p-4">
                               <button onClick={() => openReport(sc)} className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm flex items-center gap-1">
@@ -2350,14 +2457,17 @@ const handleLogin = async (e: React.FormEvent) => {
               </div>
               <div className="flex items-center gap-3">
                 <span className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${QA_STATUS[reportModalCase.qa_status || 'none'].cls}`}>{t(QA_STATUS[reportModalCase.qa_status || 'none'].label)}</span>
-                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => setIsEditingReport(!isEditingReport)} className="bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-4 py-2 rounded-lg text-xs transition">
-                  {isEditingReport ? t("수리 편집 취소") : t("✏️ 수리/완료 내역 입력")}
+                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingIntake(!isEditingIntake); setIsEditingReport(false) }} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-4 py-2 rounded-lg text-xs transition">
+                  {isEditingIntake ? t("접수 수정 취소") : t("✏️ 접수 내용 수정")}
+                </button>
+                <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => { setIsEditingReport(!isEditingReport); setIsEditingIntake(false) }} className="bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-4 py-2 rounded-lg text-xs transition">
+                  {isEditingReport ? t("수리 편집 취소") : t("🛠️ 수리/완료 내역 입력")}
                 </button>
                 <button onClick={() => window.print()} className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-5 py-2 rounded-lg text-xs transition shadow-md">
                   
                   {t("🖨️ 레포트 인쇄 / PDF 출력")}
                 </button>
-                <button onClick={() => { setSelectedReportCase(null); setIsEditingReport(false); }} className="text-slate-400 hover:text-slate-700 text-2xl font-bold ml-2">✖</button>
+                <button onClick={() => { setSelectedReportCase(null); setIsEditingReport(false); setIsEditingIntake(false); }} className="text-slate-400 hover:text-slate-700 text-2xl font-bold ml-2">✖</button>
               </div>
             </div>
 
@@ -2440,6 +2550,34 @@ const handleLogin = async (e: React.FormEvent) => {
               </form>
             )}
 
+            {/* 🕒 최종 수정 정보 */}
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500 mb-4 print:hidden">
+              <span>{t("접수")}: <b className="text-slate-700">{whoName(reportModalCase.created_by)}</b> · {fmtDT(reportModalCase.created_at)}</span>
+              <span>{t("최종 수정")}: <b className="text-slate-700">{whoName(reportModalCase.updated_by || reportModalCase.created_by)}</b> · {fmtDT(reportModalCase.updated_at || reportModalCase.created_at)}</span>
+              {reportModalCase.qa_reviewed_at && <span>{t("QA 결재")}: <b className="text-slate-700">{reportModalCase.qa_reviewer || whoName(reportModalCase.qa_reviewed_by)}</b> · {fmtDT(reportModalCase.qa_reviewed_at)}</span>}
+            </div>
+
+            {/* ✏️ 접수 내용 수정 */}
+            {isEditingIntake && (
+              <form onSubmit={handleSaveIntake} className="bg-blue-50 p-6 rounded-2xl border border-blue-200 mb-6 space-y-4 text-sm print:hidden">
+                <h4 className="font-black text-blue-900 text-base">{t("✏️ 접수 내용 수정")}</h4>
+                <div className="grid grid-cols-2 gap-4">
+                  <div><label className="block font-bold text-blue-900 mb-1">{t("병원/대리점")}</label><input type="text" value={intakeForm.hospital_name} onChange={e => setIntakeForm({ ...intakeForm, hospital_name: e.target.value })} className="w-full border rounded-lg p-2" /></div>
+                  <div><label className="block font-bold text-blue-900 mb-1">{t("담당자")}</label><input type="text" value={intakeForm.contact_person} onChange={e => setIntakeForm({ ...intakeForm, contact_person: e.target.value })} className="w-full border rounded-lg p-2" /></div>
+                  <div><label className="block font-bold text-blue-900 mb-1">{t("연락처")}</label><input type="text" value={intakeForm.contact_phone} onChange={e => setIntakeForm({ ...intakeForm, contact_phone: e.target.value })} className="w-full border rounded-lg p-2 font-mono" /></div>
+                  <div><label className="block font-bold text-blue-900 mb-1">{t("이메일")}</label><input type="email" value={intakeForm.email} onChange={e => setIntakeForm({ ...intakeForm, email: e.target.value })} className="w-full border rounded-lg p-2 font-mono" /></div>
+                  <div><label className="block font-bold text-blue-900 mb-1">{t("우선순위")}</label>
+                    <select value={intakeForm.priority} onChange={e => setIntakeForm({ ...intakeForm, priority: e.target.value })} className="w-full border rounded-lg p-2 font-bold">
+                      <option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option>
+                    </select></div>
+                  <div><label className="block font-bold text-blue-900 mb-1">{t("증상")}</label><input type="text" required value={intakeForm.symptom} onChange={e => setIntakeForm({ ...intakeForm, symptom: e.target.value })} className="w-full border rounded-lg p-2 font-semibold" /></div>
+                </div>
+                <div><label className="block font-bold text-blue-900 mb-1">{t("문제 상세")}</label><textarea rows={4} value={intakeForm.problem_description} onChange={e => setIntakeForm({ ...intakeForm, problem_description: e.target.value })} className="w-full border rounded-lg p-2 resize-y" /></div>
+                <div><label className="block font-bold text-blue-900 mb-1">{t("비고")}</label><input type="text" value={intakeForm.remark} onChange={e => setIntakeForm({ ...intakeForm, remark: e.target.value })} className="w-full border rounded-lg p-2" /></div>
+                <div className="flex justify-end"><button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2 rounded-lg text-xs shadow">{t("접수 내용 저장")}</button></div>
+              </form>
+            )}
+
             {/* ↩️ 반려 사유 안내 (작성자용) */}
             {reportModalCase.qa_status === 'rejected' && (
               <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 mb-6 text-sm print:hidden">
@@ -2474,6 +2612,31 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
               </div>
             )}
+
+            {/* 📝 수정 이력 (누가 / 언제 / 무엇을) */}
+            <details className="bg-slate-50 border border-slate-200 rounded-2xl p-4 mb-6 text-xs print:hidden">
+              <summary className="font-black text-slate-700 cursor-pointer">{t("📝 수정 이력")} ({caseHistory.length})</summary>
+              {caseHistory.length === 0 ? <p className="text-slate-400 mt-3">{t("기록이 없습니다.")}</p> : (
+                <ul className="mt-3 space-y-2 max-h-72 overflow-y-auto">
+                  {caseHistory.map(h => {
+                    const diffs = changedFields(h)
+                    if (h.action === 'UPDATE' && diffs.length === 0) return null
+                    return (
+                      <li key={h.id} className="bg-white border border-slate-200 rounded-lg p-2.5">
+                        <div className="flex justify-between"><b className="text-slate-800">{whoName(h.actor)}</b><span className="font-mono text-slate-500">{fmtDT(h.at)}</span></div>
+                        {h.action === 'INSERT' ? <p className="text-slate-600 mt-1">{t("신규 접수 등록")}</p> : h.action === 'DELETE' ? <p className="text-rose-600 mt-1">{t("삭제")}</p> : (
+                          <ul className="mt-1 space-y-0.5">
+                            {diffs.map(d => (
+                              <li key={d.key} className="text-slate-600"><span className="font-bold text-slate-700">{t(d.label)}</span>: <span className="line-through text-slate-400">{String(d.from ?? '-').slice(0, 60)}</span> → <span className="text-blue-700">{String(d.to ?? '-').slice(0, 60)}</span></li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </details>
 
             {/* MEKICS Service Report 공식 인쇄 서식 */}
             <div className="p-8 border-2 border-slate-900 rounded-none bg-white text-slate-900 font-sans print:p-0 print:border-none">
