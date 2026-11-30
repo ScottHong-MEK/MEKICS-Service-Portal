@@ -1355,6 +1355,8 @@ const handleLogin = async (e: React.FormEvent) => {
         'QA 결재자': c.qa_reviewer || '',
         'QA 결재일': c.qa_reviewed_at?.slice(0, 10) || '',
         'QA 의견': c.qa_comment || '',
+        '접수자': c.created_by ? whoName(c.created_by) : '',
+        '댓글 수': commentCounts[c.id] || 0,
         '최종 수정자': whoName(c.updated_by || c.created_by),
         '최종 수정일시': fmtDT(c.updated_at || c.created_at)
       }
