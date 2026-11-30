@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
-import { MR_STATUSES } from './MrForm'
+import { MR_STATUSES, isTempMrNo } from './MrForm'
 
 export type DocFile = { name: string; path: string; size: number; type: string }
 export type LinkedDoc = {
@@ -23,6 +23,10 @@ const BUCKET = 'linked-docs'
 export const DOC_TYPE_LABEL: Record<string, string> = { complaint: '고객불만', mr: 'MR' }
 export const DOC_STATUS: Record<string, string[]> = { complaint: ['접수', '처리중', '종결'], mr: MR_STATUSES }
 const typeCls = (t: string) => t === 'complaint' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-violet-50 text-violet-700 border-violet-200'
+const showNo = (d: LinkedDoc) => d.doc_type === 'mr' && isTempMrNo(d.doc_no) ? '(번호 부여 예정)' : d.doc_no
+// 작성자 / 접수 담당자 (MR 양식 또는 등록 정보)
+const writerOf = (d: LinkedDoc) => d.form?.writer_name || ''
+const handlerOf = (d: LinkedDoc) => d.form?.receiver_name || ''
 const fmtSize = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`
 
 export function DocTypeBadge({ type }: { type: string }) {
@@ -61,7 +65,7 @@ export function LinkPicker({ docs, linkedIds, onAdd, onRemove, onCreate, onOpen,
           {linked.map(d => (
             <li key={d.id} className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
               <DocTypeBadge type={d.doc_type} />
-              <button type="button" onClick={() => onOpen(d)} className="font-mono font-bold text-blue-700 hover:underline">{d.doc_no}</button>
+              <button type="button" onClick={() => onOpen(d)} className="font-mono font-bold text-blue-700 hover:underline">{t(showNo(d))}</button>
               <span className="truncate text-slate-700 flex-1">{d.title}</span>
               {d.files?.length > 0 && <span className="text-[11px] text-slate-400">📎{d.files.length}</span>}
               {!disabled && <button type="button" onClick={() => onRemove(d.id)} className="text-slate-400 hover:text-rose-600 text-xs font-bold px-1" title={t('연계 해제')}>✕</button>}
@@ -84,7 +88,7 @@ export function LinkPicker({ docs, linkedIds, onAdd, onRemove, onCreate, onOpen,
               {results.map(d => (
                 <li key={d.id} className="flex items-center gap-2 px-2.5 py-1.5 hover:bg-blue-50">
                   <DocTypeBadge type={d.doc_type} />
-                  <button type="button" onClick={() => onOpen(d)} className="font-mono font-bold text-slate-700 hover:underline">{d.doc_no}</button>
+                  <button type="button" onClick={() => onOpen(d)} className="font-mono font-bold text-slate-700 hover:underline">{t(showNo(d))}</button>
                   <span className="truncate text-slate-600 flex-1">{d.title}</span>
                   <span className="text-[11px] text-slate-400">{d.status ? t(d.status) : ''}</span>
                   <button type="button" onClick={() => onAdd(d.id)} className="bg-blue-600 hover:bg-blue-700 text-white rounded px-2 py-0.5 text-[11px] font-bold">{t('연계')}</button>
@@ -103,9 +107,10 @@ export function LinkPicker({ docs, linkedIds, onAdd, onRemove, onCreate, onOpen,
 // ------------------------------------------------------------------
 // 등록 / 수정
 // ------------------------------------------------------------------
-export function DocEditorModal({ initial, defaultType, onClose, onSaved }: {
+export function DocEditorModal({ initial, defaultType, onClose, onSaved, canAssignNo, userNames = [], myName = '' }: {
   initial?: LinkedDoc | null; defaultType?: 'complaint' | 'mr'
   onClose: () => void; onSaved: (d: LinkedDoc) => void
+  canAssignNo?: boolean; userNames?: string[]; myName?: string
 }) {
   const { t } = useLang()
   const [form, setForm] = useState({
@@ -113,7 +118,10 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved }: {
     doc_no: initial?.doc_no || '', title: initial?.title || '',
     doc_date: initial?.doc_date || new Date().toISOString().slice(0, 10),
     status: initial?.status || '접수', summary: initial?.summary || '',
+    writer_name: initial?.form?.writer_name || (initial ? '' : myName), receiver_name: initial?.form?.receiver_name || '',
   })
+  // MR 번호는 품질보증만 입력 (그 외에는 임시 번호로 저장)
+  const noLocked = form.doc_type === 'mr' && !canAssignNo
   const [files, setFiles] = useState<DocFile[]>(initial?.files || [])
   const [newFiles, setNewFiles] = useState<File[]>([])
   const [removed, setRemoved] = useState<string[]>([])
@@ -121,10 +129,13 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved }: {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!form.doc_no.trim() || !form.title.trim()) return alert(t('번호와 제목을 입력해 주세요.'))
+    if ((!noLocked && !form.doc_no.trim()) || !form.title.trim()) return alert(t('번호와 제목을 입력해 주세요.'))
     setSaving(true)
     try {
-      const base = { ...form, doc_no: form.doc_no.trim(), title: form.title.trim(), summary: form.summary.trim() || null, doc_date: form.doc_date || null }
+      const { writer_name, receiver_name, ...rest } = form
+      const docNo = noLocked ? (initial?.doc_no || `MR-임시-${Date.now()}`) : form.doc_no.trim()
+      const base = { ...rest, doc_no: docNo, title: form.title.trim(), summary: form.summary.trim() || null, doc_date: form.doc_date || null,
+        form: { ...(initial?.form || {}), writer_name: writer_name.trim(), receiver_name: receiver_name.trim() } }
       let id = initial?.id
       if (!id) {
         const { data, error } = await supabase.from('linked_docs').insert([{ ...base, files: [] }]).select().single()
@@ -167,11 +178,22 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved }: {
           </div>
           <div>
             <label className="block font-bold text-slate-700 mb-1">{form.doc_type === 'mr' ? t('MR 번호') : t('고객불만 접수번호')}</label>
-            <input required value={form.doc_no} onChange={e => setForm({ ...form, doc_no: e.target.value })} className={`${input} font-mono`} placeholder={form.doc_type === 'mr' ? 'MR-2026-0xx' : 'CC-2026-0xx'} />
+            {noLocked
+              ? <div className={`${input} bg-slate-50 text-slate-500 text-xs`}>{initial && !isTempMrNo(initial.doc_no) ? initial.doc_no : t('품질보증에서 부여합니다')}</div>
+              : <input required value={form.doc_no} onChange={e => setForm({ ...form, doc_no: e.target.value })} className={`${input} font-mono`} placeholder={form.doc_type === 'mr' ? 'MR-2026-0xx' : 'CC-2026-0xx'} />}
           </div>
           <div className="col-span-2">
             <label className="block font-bold text-slate-700 mb-1">{t('제목')}</label>
             <input required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className={input} />
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">{t('작성자')}</label>
+            <input list="doc-users" value={form.writer_name} onChange={e => setForm({ ...form, writer_name: e.target.value })} className={input} />
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">{t('접수 담당자')}</label>
+            <input list="doc-users" value={form.receiver_name} onChange={e => setForm({ ...form, receiver_name: e.target.value })} className={input} placeholder={t('예: 황성준')} />
+            <datalist id="doc-users">{userNames.map(n => <option key={n} value={n} />)}</datalist>
           </div>
           <div>
             <label className="block font-bold text-slate-700 mb-1">{t('접수일')}</label>
@@ -245,7 +267,7 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr }: {
       <div style={{ resize: 'both' }} className="bg-white rounded-2xl w-[min(1000px,96vw)] h-[90vh] max-w-[98vw] max-h-[98vh] overflow-y-auto overflow-x-hidden p-6 space-y-4 text-sm shadow-2xl">
         <div className="flex items-center gap-2 flex-wrap">
           <DocTypeBadge type={doc.doc_type} />
-          <h3 className="text-lg font-black text-slate-800"><span className="font-mono">{doc.doc_no}</span> · {doc.title}</h3>
+          <h3 className="text-lg font-black text-slate-800"><span className="font-mono">{t(showNo(doc))}</span> · {doc.title}</h3>
           <div className="ml-auto flex gap-2">
             {doc.doc_type === 'mr' && onOpenMr && <button onClick={onOpenMr} className="bg-violet-600 hover:bg-violet-700 text-white rounded-lg px-3 py-1 text-sm font-bold">{t('📝 MR 양식 열기 / 인쇄')}</button>}
             {onEdit && <button onClick={onEdit} className="border border-slate-200 hover:bg-slate-100 rounded-lg px-3 py-1 text-sm font-bold">{t('✏️ 수정')}</button>}
@@ -257,6 +279,8 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr }: {
           <div><p className="text-slate-500">{t('접수일')}</p><p className="font-bold font-mono">{doc.doc_date || '-'}</p></div>
           <div><p className="text-slate-500">{t('상태')}</p><p className="font-bold">{doc.status ? t(doc.status) : '-'}</p></div>
           <div><p className="text-slate-500">{t('연계된 서비스 이력')}</p><p className="font-bold">{cases.length}{t('건')}</p></div>
+          <div><p className="text-slate-500">{t('작성자')}</p><p className="font-bold">{writerOf(doc) || '-'}</p></div>
+          <div><p className="text-slate-500">{t('접수 담당자')}</p><p className="font-bold">{handlerOf(doc) || '-'}</p></div>
         </div>
         <div>
           <p className="font-bold text-slate-700 mb-1">{t('내용')}</p>
@@ -313,7 +337,10 @@ export function DocsTab({ docs, linkCounts, onCreate, onOpen, onCreateMr }: {
   const { t } = useLang()
   const [type, setType] = useState<'all' | 'complaint' | 'mr'>('all')
   const [q, setQ] = useState('')
+  const [handler, setHandler] = useState('all')
+  const handlers = Array.from(new Set(docs.map(handlerOf).filter(Boolean))).sort()
   const list = docs.filter(d => (type === 'all' || d.doc_type === type) &&
+    (handler === 'all' || (handler === '-' ? !handlerOf(d) : handlerOf(d) === handler)) &&
     (!q.trim() || [d.doc_no, d.title, d.summary || ''].some(x => x.toLowerCase().includes(q.trim().toLowerCase()))))
   return (
     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
@@ -324,6 +351,11 @@ export function DocsTab({ docs, linkCounts, onCreate, onOpen, onCreateMr }: {
           <select value={type} onChange={e => setType(e.target.value as any)} className="border rounded-lg px-2 py-2 text-sm font-bold">
             <option value="all">{t('전체')}</option><option value="complaint">{t('고객불만')}</option><option value="mr">MR</option>
           </select>
+          <select value={handler} onChange={e => setHandler(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold">
+            <option value="all">{t('접수 담당자: 전체')}</option>
+            {handlers.map(h => <option key={h} value={h}>{h}</option>)}
+            <option value="-">{t('담당자 미지정')}</option>
+          </select>
           <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('번호 또는 제목으로 검색')} className="border rounded-lg px-3 py-2 text-sm w-64" />
           {onCreateMr && <button onClick={onCreateMr} className="bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold px-4 py-2 rounded-lg">{t('📝 MR 작성')}</button>}
           <button onClick={onCreate} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-lg">{t('+ 새로 등록')}</button>
@@ -332,16 +364,18 @@ export function DocsTab({ docs, linkCounts, onCreate, onOpen, onCreateMr }: {
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full text-left text-sm whitespace-nowrap">
           <thead className="bg-slate-100 text-slate-700">
-            <tr><th className="p-3">{t('구분')}</th><th className="p-3">{t('번호')}</th><th className="p-3">{t('제목')}</th><th className="p-3">{t('접수일')}</th><th className="p-3">{t('상태')}</th><th className="p-3">{t('첨부')}</th><th className="p-3">{t('연계 서비스')}</th></tr>
+            <tr><th className="p-3">{t('구분')}</th><th className="p-3">{t('번호')}</th><th className="p-3">{t('제목')}</th><th className="p-3">{t('접수일')}</th><th className="p-3">{t('작성자')}</th><th className="p-3">{t('접수 담당자')}</th><th className="p-3">{t('상태')}</th><th className="p-3">{t('첨부')}</th><th className="p-3">{t('연계 서비스')}</th></tr>
           </thead>
           <tbody>
-            {list.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-slate-400">{t('등록된 고객불만/MR이 없습니다.')}</td></tr>}
+            {list.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-slate-400">{t('등록된 고객불만/MR이 없습니다.')}</td></tr>}
             {list.map(d => (
               <tr key={d.id} onClick={() => onOpen(d)} className="border-t border-slate-100 hover:bg-blue-50 cursor-pointer">
                 <td className="p-3"><DocTypeBadge type={d.doc_type} /></td>
-                <td className="p-3 font-mono font-bold text-blue-700">{d.doc_no}</td>
+                <td className={`p-3 font-mono font-bold ${d.doc_type === 'mr' && isTempMrNo(d.doc_no) ? 'text-amber-600 text-xs' : 'text-blue-700'}`}>{t(showNo(d))}</td>
                 <td className="p-3 max-w-md truncate">{d.title}{d.doc_type === 'mr' && d.form && Object.keys(d.form).length > 0 && <span className="ml-2 text-[10px] bg-violet-50 text-violet-700 border border-violet-200 rounded px-1.5">{t('양식')}{d.form?.signs?.approved ? ' ✔' : ''}</span>}</td>
                 <td className="p-3 font-mono text-slate-600">{d.doc_date || '-'}</td>
+                <td className="p-3">{writerOf(d) || '-'}</td>
+                <td className="p-3 font-bold">{handlerOf(d) || <span className="text-slate-300 font-normal">{t('미지정')}</span>}</td>
                 <td className="p-3">{d.status ? t(d.status) : '-'}</td>
                 <td className="p-3 text-slate-500">{d.files?.length ? `📎 ${d.files.length}` : '-'}</td>
                 <td className="p-3 font-bold">{linkCounts[d.id] || 0}{t('건')}</td>
