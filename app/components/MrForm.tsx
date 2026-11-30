@@ -221,6 +221,7 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
   )
   const th = 'bg-slate-100 font-bold text-center border border-slate-800 px-1 py-1'
   const td = 'border border-slate-800 px-1.5 py-1 align-middle'
+  const tdc = 'border border-slate-800 px-1.5 py-0 align-middle h-[4.55mm]'   // 검토사항 표: 51줄이 한 장에 들어가도록
 
   const checklistRows = useMemo(() => CHECKLIST.flatMap(([dept, items]) => items.map((it, i) => ({ dept, it, first: i === 0, span: items.length }))), [])
 
@@ -323,7 +324,7 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
         {/* ───────── 2페이지: 3. 설계변경 검토 사항 ───────── */}
         {page(2, <>
           <p className="font-bold">3. {t('설계변경 검토 사항')}</p>
-          <table className="w-full border-collapse text-[10px]">
+          <table className="w-full border-collapse text-[9.5px] leading-tight">
             <thead><tr><th className={`${th} w-[22mm]`}>{t('담당 부서')}</th><th className={th}>{t('설계 변경 관련 고려사항')}</th><th className={`${th} w-[30mm]`}>{t('해당(확인) 유/무')}</th><th className={`${th} w-[55mm]`}>{t('의견')}</th></tr></thead>
             <tbody>
               {checklistRows.map(r => {
@@ -333,9 +334,9 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
                 return (
                   <tr key={key}>
                     {r.first && <td rowSpan={r.span} className={`${th} bg-slate-100`}>{r.dept.trim()}</td>}
-                    <td className={`${td} py-0.5`}>{r.it}</td>
-                    <td className={`${td} py-0.5 text-center`}>{box(v.yn === '유', () => setV({ yn: v.yn === '유' ? '' : '유' }), t('유'), 'checklist')}{box(v.yn === '무', () => setV({ yn: v.yn === '무' ? '' : '무' }), t('무'), 'checklist')}</td>
-                    <td className={`${td} py-0.5`}>{canEdit('checklist') ? <input value={v.note || ''} onChange={e => setV({ note: e.target.value })} className={inp} /> : v.note}</td>
+                    <td className={tdc}>{r.it}</td>
+                    <td className={`${tdc} text-center`}>{box(v.yn === '유', () => setV({ yn: v.yn === '유' ? '' : '유' }), t('유'), 'checklist')}{box(v.yn === '무', () => setV({ yn: v.yn === '무' ? '' : '무' }), t('무'), 'checklist')}</td>
+                    <td className={tdc}>{canEdit('checklist') ? <input value={v.note || ''} onChange={e => setV({ note: e.target.value })} className={inp} /> : v.note}</td>
                   </tr>
                 )
               })}
