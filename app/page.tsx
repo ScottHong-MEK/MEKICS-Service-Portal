@@ -2648,7 +2648,7 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="flex justify-between items-center border-b-2 border-slate-900 pb-4 mb-6">
                 <div>
                   <img src="/MEKICS-Service-Portal/report-logo.png" onError={e => { const img = e.currentTarget; if (!img.src.endsWith('/logo.png')) img.src = '/MEKICS-Service-Portal/logo.png' }} alt="MEK Logo" className="h-8 w-auto mb-1 object-contain" />
-                  <p className="text-[10px] font-bold tracking-wider uppercase text-slate-600">Intensive Care System</p>
+                  <p className="text-[10px] font-bold tracking-wider text-slate-600">MEKICS Co., Ltd.</p>
                 </div>
                 <h2 className="text-2xl font-black tracking-wider text-slate-900">{R("Service Report", "서비스 레포트")}</h2>
               </div>
