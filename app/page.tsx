@@ -11,6 +11,7 @@ import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type
 import { MrFormModal, isTempMrNo } from './components/MrForm'
 import { CommentThread } from './components/Comments'
 import { pickName, pickPosition } from './lib/names'
+import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
@@ -813,6 +814,19 @@ const handleLogin = async (e: React.FormEvent) => {
     if (!confirmLeave()) return
     setSelectedReportCase(null); setEditMode(false); setReportWide(false)
   }
+  // 🗑 삭제: 본인이 등록한 건만 (QA 승인 건 제외), 관리자는 전부
+  const canDeleteCase = (c: any) => !!c && (myRole === 'hq_admin' || (!!session?.user?.id && c.created_by === session.user.id && c.qa_status !== 'approved'))
+  const handleDeleteCase = async () => {
+    const c = reportModalCase
+    if (!c || !canDeleteCase(c)) return
+    if (!confirm(`${c.case_number} ${t("서비스 이력을 삭제하시겠습니까?")}\n${t("연결된 고객불만/MR 연결, 부품 기록, 댓글도 함께 삭제됩니다. (고객불만/MR 문서 자체는 남습니다)")}`)) return
+    const { data, error } = await supabase.from('service_cases').delete().eq('id', c.id).select('id')
+    if (error) return alert(`${t("삭제 실패")}: ${error.message}`)
+    if (!data || data.length === 0) return alert(t("삭제 권한이 없습니다. 본인이 등록한 건만 삭제할 수 있습니다. (QA 승인 건은 관리자만)"))
+    setSelectedReportCase(null); setEditMode(false); setReportWide(false)
+    setSelectedCaseIds(ids => ids.filter(x => x !== c.id))
+    loadServiceData()
+  }
   const cancelEdit = () => {
     if (isDirty && !confirm(`${t("변경한 내용을 취소하시겠습니까?")}\n\n${changeList()}`)) return
     if (reportModalCase) openReport(reportModalCase)
@@ -1504,7 +1518,7 @@ const handleLogin = async (e: React.FormEvent) => {
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
         </nav>
 
-        <div className="p-6 text-xs text-slate-500 font-medium"><p>© 2026 MEKICS.</p><p>All rights reserved.</p></div>
+        <div className="p-6 text-xs text-slate-500 font-medium"><p>© 2026 MEKICS.</p><p>All rights reserved.</p><p className="mt-1 text-slate-600">ver {APP_VERSION}</p></div>
       </aside>
 
       {/* 2. 메인 콘텐츠 영역 */}
@@ -2724,6 +2738,9 @@ const handleLogin = async (e: React.FormEvent) => {
                   
                   {t("🖨️ 인쇄 / PDF")}
                 </button>
+                {!editMode && canDeleteCase(reportModalCase) && (
+                  <button onClick={handleDeleteCase} className="border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("🗑 삭제")}</button>
+                )}
                 <button onClick={() => setReportWide(!reportWide)} title={reportWide ? t("기본 크기") : t("화면 가득")} className="text-slate-500 hover:text-slate-800 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold whitespace-nowrap">{reportWide ? t("🗗 기본 크기") : t("⛶ 크게 보기")}</button>
               </div>
             </div>
@@ -3084,7 +3101,8 @@ const handleLogin = async (e: React.FormEvent) => {
         <DocViewerModal doc={docViewer} onClose={() => setDocViewer(null)}
           onEdit={() => { setDocEditor({ initial: docViewer, target: 'none' }); setDocViewer(null) }}
           onOpenCase={openCaseById} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
-          onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }} />
+          onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }}
+          onDeleted={() => { setDocViewer(null); loadServiceData() }} />
       )}
       {installEditor && (
         <InstallEditorModal initial={installEditor.initial} defaultSn={installEditor.sn} dealers={dealers} myName={myName}

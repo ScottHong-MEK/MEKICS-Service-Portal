@@ -725,4 +725,12 @@ export const en: Record<string, string> = {
   '영문 이름': 'English name',
   '예: 홍길동': 'e.g. 홍길동',
   '한국어 화면에는 한글 이름, EN 화면에는 영문 이름이 표시됩니다. 한쪽만 입력하면 그 이름으로 표시됩니다.': 'The Korean screen shows the Korean name and the EN screen shows the English name. If only one is entered, that one is shown everywhere.',
+  '서비스 이력을 삭제하시겠습니까?': 'Delete this service record?',
+  '연결된 고객불만/MR 연결, 부품 기록, 댓글도 함께 삭제됩니다. (고객불만/MR 문서 자체는 남습니다)': 'Its complaint/MR links, parts records and comments are deleted too. (The complaint/MR documents themselves stay.)',
+  '삭제 권한이 없습니다. 본인이 등록한 건만 삭제할 수 있습니다. (QA 승인 건은 관리자만)': 'No permission. You can delete only records you registered (QA-approved ones: admin only).',
+  '🗑 삭제': '🗑 Delete',
+  '연결된 서비스 이력': 'Linked service records:',
+  '건과의 연결도 해제됩니다. (서비스 이력은 남습니다)': ' link(s) will be removed. (The service records stay.)',
+  '이 문서를 삭제하시겠습니까? 첨부 파일과 댓글도 함께 삭제됩니다.': 'Delete this document? Attachments and comments are deleted too.',
+  '삭제 권한이 없습니다. 본인이 등록한 문서만 삭제할 수 있습니다.': 'No permission. You can delete only documents you registered.',
 }

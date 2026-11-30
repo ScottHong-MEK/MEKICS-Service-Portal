@@ -240,9 +240,9 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved, canAssi
 // ------------------------------------------------------------------
 // 보기 (내용 + 첨부 미리보기 + 연계된 서비스 이력)
 // ------------------------------------------------------------------
-export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myUserId, isAdmin, onCommentsChanged }: {
+export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myUserId, isAdmin, onCommentsChanged, onDeleted }: {
   doc: LinkedDoc; onClose: () => void; onEdit?: () => void; onOpenCase?: (caseId: string) => void; onOpenMr?: () => void
-  myUserId?: string | null; isAdmin?: boolean; onCommentsChanged?: () => void
+  myUserId?: string | null; isAdmin?: boolean; onCommentsChanged?: () => void; onDeleted?: () => void
 }) {
   const { t } = useLang()
   const [urls, setUrls] = useState<Record<string, string>>({})
@@ -263,6 +263,20 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myU
     })()
   }, [doc])
 
+  // 🗑 삭제: 본인이 등록한 문서만, 관리자는 전부
+  const canDelete = !!onDeleted && (isAdmin || (!!myUserId && (doc as any).created_by === myUserId))
+  const remove = async () => {
+    const label = `${t(showNo(doc))} · ${doc.title}`
+    const linked = cases.length ? `\n${t('연결된 서비스 이력')} ${cases.length}${t('건과의 연결도 해제됩니다. (서비스 이력은 남습니다)')}` : ''
+    if (!confirm(`${label}\n\n${t('이 문서를 삭제하시겠습니까? 첨부 파일과 댓글도 함께 삭제됩니다.')}${linked}`)) return
+    const { data, error } = await supabase.from('linked_docs').delete().eq('id', doc.id).select('id')
+    if (error) return alert(`${t('삭제 실패')}: ${error.message}`)
+    if (!data || data.length === 0) return alert(t('삭제 권한이 없습니다. 본인이 등록한 문서만 삭제할 수 있습니다.'))
+    const paths = (doc.files || []).map(f => f.path)
+    if (paths.length) await supabase.storage.from(BUCKET).remove(paths)
+    onDeleted?.()
+  }
+
   const pUrl = preview ? urls[preview.path] : ''
   return (
     <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-[70]">
@@ -273,6 +287,7 @@ export function DocViewerModal({ doc, onClose, onEdit, onOpenCase, onOpenMr, myU
           <div className="ml-auto flex gap-2">
             {doc.doc_type === 'mr' && onOpenMr && <button onClick={onOpenMr} className="bg-violet-600 hover:bg-violet-700 text-white rounded-lg px-3 py-1 text-sm font-bold">{t('📝 MR 양식 열기 / 인쇄')}</button>}
             {onEdit && <button onClick={onEdit} className="border border-slate-200 hover:bg-slate-100 rounded-lg px-3 py-1 text-sm font-bold">{t('✏️ 수정')}</button>}
+            {canDelete && <button onClick={remove} className="border border-rose-200 text-rose-600 hover:bg-rose-50 rounded-lg px-3 py-1 text-sm font-bold">{t('🗑 삭제')}</button>}
             <button onClick={onClose} className="text-slate-500 hover:text-slate-900 border border-slate-200 rounded-lg px-3 py-1 text-sm font-bold">{t('닫기')} ✕</button>
           </div>
         </div>
