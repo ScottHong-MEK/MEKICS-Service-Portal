@@ -295,7 +295,9 @@ export default function Dashboard() {
   const [serviceForm, setServiceForm] = useState({
     hospital_name: '', contact_person: '', contact_phone: '', email: '',
     symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-    cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas', dealer_code: ''
+    cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas', dealer_code: '',
+    // 현장에서 바로 처리한 경우: 처리 결과까지 함께 등록
+    withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true,
   })
 
   // 👤 로그인 사용자 역할 (품질보증그룹 결재 권한 판단용)
@@ -311,7 +313,8 @@ export default function Dashboard() {
   // 결재 가능한 상태: 팀원 = 결재 대기, 그룹장/팀장 = 결재 대기 + 검토 완료
   const canActOn = (st?: string) => st === 'pending' || (isFinalApprover && st === 'reviewed')
   // 일괄 결재 체크 가능: 결재 대기 + 아직 상신 전(미상신/반려) — 상신 전 건은 결재권자가 상신과 동시에 결재
-  const canBulkSelect = (st?: string) => canActOn(st) || !st || st === 'none' || st === 'rejected'
+  // 결재는 처리완료(Closed) 건만 — 접수 상태는 체크 불가
+  const canBulkSelect = (st?: string, status?: string) => status === 'Closed' && (canActOn(st) || !st || st === 'none' || st === 'rejected')
   // 레포트 서명란 (이름 / 직책 / 서명 이미지)
   const [sigCards, setSigCards] = useState<Record<string, { full_name: string; name_en?: string | null; position: string | null; signature: string | null }>>({})
   const [reportWide, setReportWide] = useState(false)
@@ -657,6 +660,7 @@ const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newServiceSn.trim()) return alert(t("시리얼 번호를 입력해주세요."))
     if (!serviceForm.region) return alert(t("국내 / 해외 구분을 선택해 주세요."))
+    if (serviceForm.withResult && !serviceForm.repair_info.trim()) return alert(t("처리 결과를 함께 등록하려면 수리 결과를 입력해 주세요."))
     // 생산이력에 없는 시리얼이면 장비를 먼저 등록 (서비스 접수 시 자동등록)
     {
       const sn = newServiceSn.trim().toUpperCase()
@@ -695,11 +699,17 @@ const handleLogin = async (e: React.FormEvent) => {
       classification: serviceForm.classification,
       cause_code: serviceForm.cause_code,
       action_code: serviceForm.action_code,
-      status: 'Open',
+      status: serviceForm.withResult ? 'Closed' : 'Open',
       issue_description: serviceForm.symptom || serviceForm.problem_description,
       remark: serviceForm.remark,
       region: serviceForm.region || null,
-      file_urls: uploadedUrls
+      file_urls: uploadedUrls,
+      ...(serviceForm.withResult ? {
+        reviewer: myName, cause_analysis: serviceForm.cause_analysis, repair_info: serviceForm.repair_info, resolution_note: serviceForm.repair_info,
+        repair_period: serviceForm.repair_period, processing_date: serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }),
+        repair_cost: Number(serviceForm.repair_cost) || 0, inspector: serviceForm.inspector || myName,
+        qa_status: serviceForm.submitQa ? 'pending' : 'none',
+      } : {})
     }]).select().single()
 
     if (!error && created && newLinkIds.length) {
@@ -716,7 +726,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: ''
+        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
       })
       loadServiceData()
     } else {
@@ -835,6 +845,8 @@ const handleLogin = async (e: React.FormEvent) => {
     return r === 'domestic' || r === 'overseas' ? r : ''
   }
   const REGION_KO: Record<string, string> = { domestic: '국내', overseas: '해외' }
+  // 처리 상태 표시: Open → 접수, Closed → 처리완료 (DB 값은 그대로)
+  const statusLabel = (st?: string) => st === 'Closed' ? '처리완료' : '접수'
   // 접수일(YYYY-MM-DD, 한국 시간 기준)
   const caseDate = (sc: any) => sc?.created_at ? new Date(sc.created_at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) : ''
   const visibleCases = allServiceCases.filter(sc => {
@@ -943,6 +955,7 @@ const handleLogin = async (e: React.FormEvent) => {
   // ✅ 품질보증그룹 결재: 승인 / 반려 / 승인 취소(재검토)
   const handleQaDecision = async (decision: 'reviewed' | 'approved' | 'rejected' | 'pending') => {
     if (!reportModalCase || !isQaApprover) return
+    if (decision !== 'rejected' && reportModalCase.status !== 'Closed') return alert(t("처리완료되지 않은 건은 결재할 수 없습니다. 먼저 처리 결과를 입력하고 '수리 완료로 저장'을 해 주세요."))
     if ((decision === 'approved' || decision === 'pending') && !isFinalApprover) return alert(t("최종 승인은 그룹장/팀장(최종 승인 권한)만 할 수 있습니다."))
     if (isDirty) return alert(t("저장되지 않은 변경 내용이 있습니다. 먼저 저장한 뒤 결재해 주세요."))
     let comment = qaForm.qa_comment.trim()
@@ -1021,7 +1034,7 @@ const handleLogin = async (e: React.FormEvent) => {
     if (decision === 'approved' && !isFinalApprover) return
     const unsubmitted = (c: any) => !c.qa_status || c.qa_status === 'none' || c.qa_status === 'rejected'
     const targets = allServiceCases.filter(c => selectedCaseIds.includes(c.id)
-      && (decision === 'rejected' ? canActOn(c.qa_status) : canBulkSelect(c.qa_status))
+      && (decision === 'rejected' ? canActOn(c.qa_status) : canBulkSelect(c.qa_status, c.status))
       && !(decision === 'reviewed' && c.qa_status === 'reviewed'))
     if (targets.length === 0) return alert(decision === 'rejected' ? t("반려할 결재 대기 건을 선택해 주세요.") : t("결재 대기 건을 선택해 주세요."))
     const toSubmit = decision === 'rejected' ? [] : targets.filter(unsubmitted)
@@ -1461,7 +1474,7 @@ const handleLogin = async (e: React.FormEvent) => {
         '대표증상원인': causeLabel,
         '대표처리구분': actionLabel,
         '워런티구분': c.classification || 'warranty in', 
-        '상태': c.status, 
+        '상태': statusLabel(c.status), 
         '증상': c.symptom || c.issue_description,
         '원인분석': c.cause_analysis || '', 
         '접수내용': c.problem_description || '',
@@ -1650,7 +1663,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   <p className="text-xs text-slate-500 mt-1">{t("전월")} {casesPrevMonth}{t("건")} · <span className={monthDiff > 0 ? 'text-rose-600 font-bold' : monthDiff < 0 ? 'text-emerald-600 font-bold' : ''}>{monthDiff > 0 ? `▲ ${monthDiff}` : monthDiff < 0 ? `▼ ${Math.abs(monthDiff)}` : '–'}</span></p>
                 </button>
                 <button onClick={() => goService('all', 'open')} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-blue-300 hover:shadow transition">
-                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-rose-500"></span>{t("처리 중 (미완료)")}</p>
+                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-rose-500"></span>{t("접수 (처리 전)")}</p>
                   <p className="text-3xl font-black text-slate-800 mt-2">{openCaseCount}<span className="text-sm font-bold text-slate-400 ml-1">{t("건")}</span></p>
                   <p className="text-xs text-slate-500 mt-1">{t("전체")} {allServiceCases.length}{t("건 중")}</p>
                 </button>
@@ -2357,7 +2370,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     const cnt = k === 'all' ? allServiceCases.length : allServiceCases.filter(c => k === 'open' ? c.status !== 'Closed' : c.status === 'Closed').length
                     return (
                       <button key={k} onClick={() => setStatusFilter(k)} className={`px-3 py-1.5 rounded-lg border transition ${statusFilter === k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>
-                        {k === 'all' ? t("전체") : k === 'open' ? t("처리 중 (미완료)") : t("완료")} <span className="opacity-70">{cnt}</span>
+                        {k === 'all' ? t("전체") : k === 'open' ? t("접수") : t("처리완료")} <span className="opacity-70">{cnt}</span>
                       </button>
                     )
                   })}
@@ -2391,12 +2404,12 @@ const handleLogin = async (e: React.FormEvent) => {
                     </div>
                   )}
                 </div>
-                {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")} {t("상신 전(미상신) 건도 체크하면 상신과 동시에 결재됩니다.")}</p>}
+                {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")} {t("상신 전(미상신) 건도 체크하면 상신과 동시에 결재됩니다.")} {t("접수 상태(처리완료 전)인 건은 결재할 수 없습니다.")}</p>}
                 <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[calc(100vh-300px)] min-h-[400px] overflow-y-auto">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
                       <tr>{isQaApprover && (() => {
-                        const pendingVisible = visibleCases.filter(c => canBulkSelect(c.qa_status)).map(c => c.id)
+                        const pendingVisible = visibleCases.filter(c => canBulkSelect(c.qa_status, c.status)).map(c => c.id)
                         const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
                         return <th className="p-4"><input type="checkbox" title={t("결재 가능한 건 전체 선택 (결재 대기 + 상신 전)")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
                       })()}<th className="p-4 cursor-pointer select-none hover:text-blue-700" onClick={() => setCaseSortAsc(v => !v)} title={t("클릭하여 정렬 순서 변경")}>{t("접수일")} {caseSortAsc ? '▲' : '▼'}</th><th className="p-4">{t("구분")}</th><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("대리점 / 병원")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("처리일")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
@@ -2408,7 +2421,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         return (
                           <tr key={sc.id} className="border-b border-slate-100 hover:bg-rose-50 transition">
                             {isQaApprover && (
-                              <td className="p-4"><input type="checkbox" disabled={!canBulkSelect(sc.qa_status)} checked={selectedCaseIds.includes(sc.id)}
+                              <td className="p-4"><input type="checkbox" disabled={!canBulkSelect(sc.qa_status, sc.status)} checked={selectedCaseIds.includes(sc.id)}
                                 onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
                             )}
                             <td className="p-4 font-mono font-bold text-slate-800">{caseDate(sc) || '-'}</td>
@@ -2421,7 +2434,7 @@ const handleLogin = async (e: React.FormEvent) => {
                             </td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{causeLabel}</span></td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{actionLabel}</span></td>
-                            <td className="p-4"><span className={`px-3 py-1 rounded-lg text-xs font-bold border shadow-sm ${sc.status==='Closed'?'bg-emerald-50 text-emerald-700 border-emerald-200':'bg-amber-50 text-amber-700 border-amber-200'}`}>{sc.status}</span></td>
+                            <td className="p-4"><span className={`px-3 py-1 rounded-lg text-xs font-bold border shadow-sm ${sc.status==='Closed'?'bg-emerald-50 text-emerald-700 border-emerald-200':'bg-amber-50 text-amber-700 border-amber-200'}`}>{t(statusLabel(sc.status))}</span></td>
                             <td className="p-4 font-mono text-slate-600">{sc.processing_date || '-'}</td>
                             <td className="p-4"><span className={`px-2.5 py-1 rounded text-xs font-bold ${sc.classification==='warranty in'?'bg-blue-100 text-blue-800':'bg-slate-100 text-slate-700'}`}>{sc.classification==='warranty in'?t("Warranty In (무상)"):t("Warranty Out (유상)")}</span></td>
                             <td className="p-4 text-slate-800 font-medium truncate max-w-xs">{sc.symptom || sc.issue_description}</td>
@@ -2635,7 +2648,7 @@ const handleLogin = async (e: React.FormEvent) => {
                       <td className="p-3 font-mono font-black text-rose-600">{sc.case_number}</td>
                       <td className="p-3 font-mono font-bold text-blue-700">{sc.serial_number}</td>
                       <td className="p-3 font-bold text-slate-800">{sc.hospital_name || '-'}</td>
-                      <td className="p-3"><span className={`px-2.5 py-0.5 rounded text-xs font-bold border ${sc.status==='Closed'?'bg-emerald-50 text-emerald-700 border-emerald-200':'bg-amber-50 text-amber-700 border-amber-200'}`}>{sc.status}</span></td>
+                      <td className="p-3"><span className={`px-2.5 py-0.5 rounded text-xs font-bold border ${sc.status==='Closed'?'bg-emerald-50 text-emerald-700 border-emerald-200':'bg-amber-50 text-amber-700 border-amber-200'}`}>{t(statusLabel(sc.status))}</span></td>
                       <td className="p-3 font-medium text-slate-800 truncate max-w-xs">{sc.symptom || sc.issue_description}</td>
                       <td className="p-3">
                         <button 
@@ -2799,6 +2812,49 @@ const handleLogin = async (e: React.FormEvent) => {
                   <p className="text-[11px] text-slate-400 mt-1">{t("* 엔터(Enter)로 줄바꿈이 가능하며, 우측 하단을 드래그하여 입력창 크기를 조절할 수 있습니다.")}</p>
                 </div>
 
+                {/* ✅ 현장 처리 완료 시: 처리 결과까지 함께 등록 */}
+                <div className={`rounded-2xl border-2 p-4 ${serviceForm.withResult ? 'border-emerald-300 bg-emerald-50/40' : 'border-dashed border-slate-200'}`}>
+                  <label className="flex items-center gap-2 font-black text-slate-800 cursor-pointer">
+                    <input type="checkbox" checked={serviceForm.withResult} onChange={e => setServiceForm({ ...serviceForm, withResult: e.target.checked, processing_date: serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), inspector: serviceForm.inspector || myName })} />
+                    {t("처리 결과도 함께 입력 (현장에서 처리 완료)")}
+                  </label>
+                  <p className="text-[11px] text-slate-500 mt-1 ml-6">{t("체크하지 않으면 '접수' 상태로 등록되고, 처리 결과는 나중에 레포트에서 입력합니다.")}</p>
+                  {serviceForm.withResult && (
+                    <div className="mt-4 space-y-3">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">{t("원인 분석")}</label>
+                        <textarea rows={2} value={serviceForm.cause_analysis} onChange={e => setServiceForm({ ...serviceForm, cause_analysis: e.target.value })} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2 resize-y focus:border-emerald-500 outline-none" />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">{t("수리 결과")} <span className="text-rose-500">*</span></label>
+                        <textarea rows={5} value={serviceForm.repair_info} onChange={e => setServiceForm({ ...serviceForm, repair_info: e.target.value })} placeholder={t("예: 1. Main Board 교체\n2. 온도 설정 38℃ 확인, 정상 동작")} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2 resize-y focus:border-emerald-500 outline-none" />
+                      </div>
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1 text-xs">{t("처리일")}</label>
+                          <input type="date" value={serviceForm.processing_date} onChange={e => setServiceForm({ ...serviceForm, processing_date: e.target.value })} className="w-full border-2 border-slate-200 rounded-xl px-3 py-2" />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1 text-xs">{t("수리 기간")}</label>
+                          <input type="text" value={serviceForm.repair_period} onChange={e => setServiceForm({ ...serviceForm, repair_period: e.target.value })} placeholder={t("예: 당일")} className="w-full border-2 border-slate-200 rounded-xl px-3 py-2" />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1 text-xs">{t("수리비")} (₩)</label>
+                          <input type="number" min={0} value={serviceForm.repair_cost} onChange={e => setServiceForm({ ...serviceForm, repair_cost: e.target.value })} className="w-full border-2 border-slate-200 rounded-xl px-3 py-2" />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1 text-xs">{t("최종검수자")}</label>
+                          <input type="text" value={serviceForm.inspector} onChange={e => setServiceForm({ ...serviceForm, inspector: e.target.value })} className="w-full border-2 border-slate-200 rounded-xl px-3 py-2" />
+                        </div>
+                      </div>
+                      <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                        <input type="checkbox" checked={serviceForm.submitQa} onChange={e => setServiceForm({ ...serviceForm, submitQa: e.target.checked })} />
+                        {t("등록과 동시에 품질보증그룹에 결재 상신")}
+                      </label>
+                    </div>
+                  )}
+                </div>
+
                 {/* 🔗 고객불만 / MR 연계 */}
                 <LinkPicker docs={linkedDocs} linkedIds={newLinkIds}
                   onAdd={id => setNewLinkIds([...newLinkIds, id])} onRemove={id => setNewLinkIds(newLinkIds.filter(x => x !== id))}
@@ -2838,7 +2894,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
                 <button type="button" onClick={() => setShowNewServiceModal(false)} className="px-6 py-3 bg-slate-100 font-bold rounded-xl text-slate-700">{t("취소")}</button>
-                <button type="submit" className="px-8 py-3 bg-blue-600 hover:bg-blue-700 font-bold text-white rounded-xl shadow-lg">{t("접수 등록")}</button>
+                <button type="submit" className="px-8 py-3 bg-blue-600 hover:bg-blue-700 font-bold text-white rounded-xl shadow-lg">{serviceForm.withResult ? t("접수 + 처리완료 등록") : t("접수 등록")}</button>
               </div>
             </form>
           </div>
