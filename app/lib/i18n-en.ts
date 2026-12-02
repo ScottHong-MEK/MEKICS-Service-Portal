@@ -750,7 +750,6 @@ export const en: Record<string, string> = {
   'QA 결재 현황': 'QA approval status',
   '결재하러 가기 →': 'Go to approvals →',
   '고객불만 · MR 연계 건': 'Linked to complaints · MR',
-  '고객불만': 'Complaint',
   '모델별 서비스': 'Service by model',
   '월별 접수 추이': 'Monthly cases',
   '최근 6개월': 'last 6 months',
