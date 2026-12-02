@@ -13,6 +13,7 @@ import { CommentThread } from './components/Comments'
 import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
+import { DealersTab } from './components/Dealers'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -86,7 +87,7 @@ const ACTION_CLASSIFICATIONS = [
 ]
 
 // 2. 다운로드 센터 대상 제품군 및 카테고리 정의
-const DOWNLOAD_PRODUCTS = ['HFT700', 'HFT750', 'MV2000 EVO5', 'MTV1000', 'MV50']
+const DOWNLOAD_PRODUCTS = ['HFT700', 'HFT750', 'MV2000 EVO5', 'MTV1000', 'MV50', 'MH100']
 const SW_TYPES = ['Boot', 'Main', 'Pneumatic']
 const MANUAL_TYPES = ['유저 매뉴얼', '서비스 매뉴얼', '퀵 매뉴얼']
 
@@ -211,6 +212,7 @@ const getModelFromSN = (sn: string, originalModel?: string) => {
   if (s.includes('MTV1K')) return 'MTV1000'
   if (s.includes('MV2000')) return 'MV2000 EVO5'
   if (s.includes('MV50')) return 'MV50'
+  if (s.includes('MH100')) return 'MH100'
   if (s.includes('HFT700')) return 'HFT700'
   if (s.includes('HFT750')) return 'HFT750'
   if (originalModel && originalModel !== 'nan' && !originalModel.includes('자동등록')) return originalModel
@@ -230,7 +232,7 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'service' | 'links' | 'install' | 'warranty' | 'downloads'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'service' | 'links' | 'install' | 'dealers' | 'warranty' | 'downloads'>('home')
   const [installEditor, setInstallEditor] = useState<{ initial?: Installation | null; sn?: string } | null>(null)
   const [installReload, setInstallReload] = useState(0)
 
@@ -314,8 +316,12 @@ export default function Dashboard() {
   const [reportWide, setReportWide] = useState(false)
 
   // 🔗 연계 구분 + ✅ QA 결재
+  const [caseDateFrom, setCaseDateFrom] = useState('')   // 서비스 목록 기간 필터 (접수일)
+  const [caseDateTo, setCaseDateTo] = useState('')
+  const [caseSortAsc, setCaseSortAsc] = useState(false)  // 접수일 정렬 (기본: 최신순)
   const [caseSearch, setCaseSearch] = useState('')   // 서비스 목록 검색 (접수번호 / 시리얼 / 병원 / 증상 / 연계번호)
   const [qaFilter, setQaFilter] = useState<'all' | 'none' | 'pending' | 'reviewed' | 'rejected' | 'approved'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'closed'>('all')   // 처리 상태 필터 (처리 중 = Closed 아닌 건)
   const [qaForm, setQaForm] = useState<LinkFields & { qa_comment: string }>({ ...EMPTY_LINK, qa_comment: '' })
   const [qaSaving, setQaSaving] = useState(false)
   // ✏️ 레포트 양식에서 직접 수정
@@ -525,6 +531,11 @@ const handleLogin = async (e: React.FormEvent) => {
     setCommentCounts(cc)
   }
 
+  // 거래처 이름 목록 (거래처 관리에서 수정하면 다시 불러옴)
+  const reloadDealers = async () => {
+    const dealerData = await fetchAll((f, t) => supabase.from('dealers').select('code, name').order('code').range(f, t))
+    setDealers(Object.fromEntries(dealerData.map((d: any) => [d.code, d.name])))
+  }
   const loadAllData = async () => {
     setLoading(true)
     // 내 역할 / 이름 (결재 권한)
@@ -546,8 +557,7 @@ const handleLogin = async (e: React.FormEvent) => {
       const eqData = await fetchAll((f, t) => supabase.from('equipments').select('*').order('manufacture_date', { ascending: false, nullsFirst: false }).order('serial_number').range(f, t))
       setEquipments(eqData.map((eq: any) => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) })))
 
-      const dealerData = await fetchAll((f, t) => supabase.from('dealers').select('code, name').order('code').range(f, t))
-      setDealers(Object.fromEntries(dealerData.map((d: any) => [d.code, d.name])))
+      await reloadDealers()
 
       const salesData = await fetchAll((f, t) => supabase.from('sales_records').select('*').order('sales_date', { ascending: false }).order('id').range(f, t))
       setSalesRecords(salesData)
@@ -792,16 +802,26 @@ const handleLogin = async (e: React.FormEvent) => {
   }
   // 대리점 계정이 본사 전용 화면에 있으면 서비스 현황으로
   useEffect(() => {
-    if (isDealer && ['home', 'production', 'sales', 'links', 'install'].includes(activeTab)) setActiveTab('service')
+    if (isDealer && ['home', 'production', 'sales', 'links', 'install', 'dealers'].includes(activeTab)) setActiveTab('service')
   }, [isDealer, activeTab])
 
   // 🔎 서비스 목록: QA 결재 필터 + 검색어
+  // 접수일(YYYY-MM-DD, 한국 시간 기준)
+  const caseDate = (sc: any) => sc?.created_at ? new Date(sc.created_at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) : ''
   const visibleCases = allServiceCases.filter(sc => {
     if (qaFilter !== 'all' && (sc.qa_status || 'none') !== qaFilter) return false
+    const d = caseDate(sc)
+    if (caseDateFrom && d < caseDateFrom) return false
+    if (caseDateTo && d > caseDateTo) return false
+    if (statusFilter === 'open' && sc.status === 'Closed') return false
+    if (statusFilter === 'closed' && sc.status !== 'Closed') return false
     const q = caseSearch.trim().toLowerCase()
     if (!q) return true
     return [sc.case_number, sc.serial_number, sc.hospital_name, sc.symptom, sc.issue_description, sc.complaint_ref, sc.mr_ref, sc.product_model]
       .some(v => String(v || '').toLowerCase().includes(q))
+  }).sort((a, b) => {
+    const c = String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    return caseSortAsc ? c : -c
   })
 
   // ⚠️ 저장되지 않은 변경 확인
@@ -1359,6 +1379,41 @@ const handleLogin = async (e: React.FormEvent) => {
   const top5OverseasIssues = Object.values(overseasIssueMap).sort((a,b) => b.cases.length - a.cases.length).slice(0, 5)
   const currentIssues = issueTab === 'domestic' ? top5DomesticIssues : top5OverseasIssues
 
+  // --- 🏠 홈 대시보드 (서비스 중심) 가공 ---
+  // 매출 데이터는 정리 전이라 홈에서는 서비스 / 결재 / 장비 현황만 보여줍니다. (매출은 '매출이력조회' 탭)
+  const homeNow = new Date()
+  const ymOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const caseYM = (c: any) => String(c.created_at || '').slice(0, 7)
+  const thisYM = ymOf(homeNow)
+  const prevYM = ymOf(new Date(homeNow.getFullYear(), homeNow.getMonth() - 1, 1))
+  const casesThisMonth = allServiceCases.filter(c => caseYM(c) === thisYM).length
+  const casesPrevMonth = allServiceCases.filter(c => caseYM(c) === prevYM).length
+  const monthDiff = casesThisMonth - casesPrevMonth
+  const openCaseCount = allServiceCases.filter(c => c.status !== 'Closed').length
+  const qaWaitingCount = allServiceCases.filter(c => c.qa_status === 'pending' || c.qa_status === 'reviewed').length
+  const myQaQueue = allServiceCases.filter(c => canActOn(c.qa_status))
+  const casesThisYear = allServiceCases.filter(c => String(c.created_at || '').startsWith(currentYear))
+  const linkedThisYear = casesThisYear.filter(c => c.link_complaint || c.link_mr)
+  const qaBreakdown = (['none', 'pending', 'reviewed', 'approved', 'rejected'] as const).map(k => ({ k, n: allServiceCases.filter(c => (c.qa_status || 'none') === k).length }))
+  const qaTotal = Math.max(1, allServiceCases.length)
+  const eqModelBySn = new Map<string, string>(equipments.map((e: any) => [e.serial_number, e.model_name || e.product_model] as [string, string]))
+  const modelOfCase = (c: any) => eqModelBySn.get(c.serial_number) || getModelFromSN(c.serial_number || '', c.product_model)
+  const modelCountMap: Record<string, number> = {}
+  casesThisYear.forEach(c => { const m = modelOfCase(c); modelCountMap[m] = (modelCountMap[m] || 0) + 1 })
+  const modelCounts = Object.entries(modelCountMap).sort((a, b) => b[1] - a[1]).slice(0, 6)
+  const modelMax = Math.max(1, ...modelCounts.map(([, n]) => n))
+  const monthTrend = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(homeNow.getFullYear(), homeNow.getMonth() - 5 + i, 1)
+    const key = ymOf(d)
+    return { key, label: lang === 'ko' ? `${d.getMonth() + 1}월` : d.toLocaleString('en-US', { month: 'short' }), n: allServiceCases.filter(c => caseYM(c) === key).length }
+  })
+  const trendMax = Math.max(1, ...monthTrend.map(m => m.n))
+  const recentCases = allServiceCases.slice(0, 7)
+  const recentLinked = allServiceCases.filter(c => c.link_complaint || c.link_mr).slice(0, 4)
+  const BAR_COLORS = ['bg-blue-600', 'bg-teal-500', 'bg-indigo-400', 'bg-amber-500', 'bg-slate-400', 'bg-rose-400']
+  const QA_BAR: Record<string, string> = { none: 'bg-slate-300', pending: 'bg-amber-400', reviewed: 'bg-sky-400', approved: 'bg-emerald-500', rejected: 'bg-rose-500' }
+  const goService = (f: 'all' | 'none' | 'pending' | 'reviewed' | 'rejected' | 'approved' = 'all', st: 'all' | 'open' | 'closed' = 'all') => { setQaFilter(f); setStatusFilter(st); setCaseSearch(''); setActiveTab('service'); setSearchResult(null) }
+
   const exportServiceExcel = () => {
     const ws = XLSX.utils.json_to_sheet(allServiceCases.map(c => {
       const causeLabel = CAUSE_CLASSIFICATIONS.find(x => x.code === c.cause_code)?.label || c.cause_code || '미분류'
@@ -1470,7 +1525,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
   }
 
   return (
@@ -1514,6 +1569,7 @@ const handleLogin = async (e: React.FormEvent) => {
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
           {!isDealer && (<button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
+          {!isDealer && (<button onClick={() => { setActiveTab('dealers'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealers' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏢 거래처 관리")}</button>)}
           <button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
         </nav>
@@ -1529,129 +1585,156 @@ const handleLogin = async (e: React.FormEvent) => {
 
         <main className="flex-1 min-w-0 p-8 space-y-8 print:p-0">
           
-          {/* 📊 통합 대시보드 (Home) - 매출 및 서비스 한눈에 보기 */}
+          {/* 📊 홈 대시보드 - 서비스 / QA 결재 / 장비 현황 */}
           {activeTab === 'home' && (
-            <div className="space-y-8 animate-fade-in">
-              
-              {/* 4대 주요 KPI 카드 요약 */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">{t("2026 누적 총 실적")}</p>
-                    <h3 className="text-2xl font-black text-blue-600">{totalActual.toFixed(2)} <span className="text-sm font-bold text-slate-600">{t("억원")}</span></h3>
-                    <p className="text-[11px] font-semibold text-slate-400 mt-1">{t("목표 달성률")}{' '}{totalTarget ? Math.round((totalActual / totalTarget) * 100) : 0}%</p>
-                  </div>
-                  <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl font-bold">📊</div>
-                </div>
+            <div className="space-y-6 animate-fade-in">
 
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">{t("2026 서비스 파트 매출")}</p>
-                    <h3 className="text-2xl font-black text-emerald-600">₩{(totalServiceSalesAmt / 100000000).toFixed(2)} <span className="text-sm font-bold text-slate-600">{t("억원")}</span></h3>
-                    <p className="text-[11px] font-semibold text-slate-400 mt-1">{t("부품/유상 수리 합계")}</p>
-                  </div>
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl font-bold">💰</div>
+              {/* 인사말 + SN 바로 조회 + 서비스 접수 */}
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+                <div>
+                  <h3 className="text-2xl font-black text-slate-800">{lang === 'ko' ? `안녕하세요, ${myDisplay || myName || ''}님` : `Hello, ${myDisplay || myName || ''}`}</h3>
+                  <p className="text-sm text-slate-500 mt-1">
+                    {homeNow.toLocaleDateString(lang === 'ko' ? 'ko-KR' : 'en-US', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}
+                    {isQaApprover && myQaQueue.length > 0 && <span className="ml-2 font-bold text-amber-600">· {t("내 결재 대기")} {myQaQueue.length}{t("건")}</span>}
+                  </p>
                 </div>
-
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">{t("총 A/S 접수 건수")}</p>
-                    <h3 className="text-2xl font-black text-rose-600">{allServiceCases.length} <span className="text-sm font-bold text-slate-600">{t("건")}</span></h3>
-                    <p className="text-[11px] font-semibold text-slate-400 mt-1">{t("완료")}{' '}{allServiceCases.filter(c => c.status === 'Closed').length}{t("건 / 진행중")}{' '}{allServiceCases.filter(c => c.status !== 'Closed').length}{t("건")}</p>
-                  </div>
-                  <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center text-2xl font-bold">🛠️</div>
-                </div>
-
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">{t("등록 장비 (마스터 DB)")}</p>
-                    <h3 className="text-2xl font-black text-amber-600">{equipments.length} <span className="text-sm font-bold text-slate-600">{t("대")}</span></h3>
-                    <p className="text-[11px] font-semibold text-slate-400 mt-1">{t("글로벌 서비스 추적 등록")}</p>
-                  </div>
-                  <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center text-2xl font-bold">🏭</div>
+                <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
+                  <form onSubmit={(e) => handleSearch(e)} className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-sm w-full sm:w-80 focus-within:ring-2 focus-within:ring-blue-500/30">
+                    <span className="text-slate-400 text-sm">🔍</span>
+                    <input value={serialQuery} onChange={(e) => setSerialQuery(e.target.value)} placeholder={t("시리얼 번호로 바로 조회")} className="flex-1 outline-none text-sm bg-transparent" />
+                  </form>
+                  <button onClick={() => setShowNewServiceModal(true)} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition shadow whitespace-nowrap">{t("+ 서비스 접수")}</button>
                 </div>
               </div>
 
-              {/* 매출 현황 대시보드 차트 & 표 */}
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-200 pb-5 mb-6 gap-4">
-                  <h3 className="text-xl font-black text-slate-800">{t("📊 2026년 부서별/지역별 매출 누적 실적 현황")}{' '}<span className="text-sm font-bold text-slate-400 ml-2">{t("(단위: 억원)")}</span></h3>
-                  <div className="flex items-center gap-5 text-sm font-bold bg-slate-50 px-4 py-2 rounded-lg border border-slate-200">
-                    <div className="flex items-center gap-2"><span className="w-4 h-4 bg-blue-500 rounded shadow-sm"></span>{t("목표")}</div>
-                    <div className="flex items-center gap-2"><span className="w-4 h-4 bg-rose-500 rounded shadow-sm"></span>{t("실적")}</div>
-                  </div>
-                </div>
-                <div className="w-full bg-white rounded-xl mb-8 overflow-x-auto">
-                  <div className="h-[300px] flex items-end gap-3 md:gap-5 min-w-[800px] pb-8 relative">
-                    {reportData.map((d, idx) => {
-                      const tHeight = (d.target / maxVal) * 100; const aHeight = (d.actual / maxVal) * 100
-                      return (
-                        <div key={idx} className={`flex-1 flex flex-col items-center justify-end h-full ${d.isGroup ? 'bg-slate-50 rounded-xl border border-slate-100' : ''}`}>
-                          <div className="flex items-end gap-1.5 w-full justify-center h-full group">
-                            <div className="w-10 md:w-14 bg-blue-500 rounded-t-md relative flex flex-col justify-end shadow-md" style={{ height: `${tHeight}%` }}><span className="absolute -top-7 w-full text-center text-xs font-black text-blue-600">{d.target.toFixed(2)}</span></div>
-                            <div className="w-10 md:w-14 bg-rose-500 rounded-t-md relative flex flex-col justify-end shadow-md" style={{ height: `${aHeight}%` }}><span className="absolute -top-7 w-full text-center text-xs font-black text-rose-600">{d.actual.toFixed(2)}</span></div>
-                          </div>
-                          <span className="text-sm font-bold text-slate-700 mt-5 whitespace-nowrap">{t(d.label)}</span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-                <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-sm">
-                  <table className="w-full text-center text-sm whitespace-nowrap">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-300">
-                        <th className="p-4 border-r border-slate-300 font-bold text-slate-800" rowSpan={2}>{t("매출현황")}</th><th className="p-4 border-r border-slate-300 font-bold text-slate-800" rowSpan={2}>{t("국내")}</th><th className="p-4 border-r border-slate-300 font-bold text-slate-800" rowSpan={2}>{t("해외 대리점")}</th><th className="p-3 border-b border-r border-slate-300 font-bold text-slate-800" colSpan={3}>{t("서비스")}</th><th className="p-3 border-b border-r border-slate-300 font-bold text-slate-800" colSpan={5}>{t("전략 (지사/해외)")}</th><th className="p-4 font-bold text-slate-800" rowSpan={2}>{t("총합계")}</th>
-                      </tr>
-                      <tr className="bg-slate-50 border-b border-slate-300 text-xs">
-                        <th className="p-3 border-r border-slate-200 text-slate-600 font-bold">{t("국내서비스")}</th><th className="p-3 border-r border-slate-200 text-slate-600 font-bold">{t("해외서비스")}</th><th className="p-3 border-r border-slate-300 bg-slate-100 text-slate-800 font-bold">{t("서비스합계")}</th><th className="p-3 border-r border-slate-200 text-slate-600 font-bold">CKD</th><th className="p-3 border-r border-slate-200 text-slate-600 font-bold">{t("지사-인도")}</th><th className="p-3 border-r border-slate-200 text-slate-600 font-bold">{t("지사-터키")}</th><th className="p-3 border-r border-slate-200 text-slate-600 font-bold">{t("일본")}</th><th className="p-3 border-r border-slate-300 text-slate-600 font-bold">{t("미국")}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="font-medium text-slate-700">
-                      <tr className="border-b border-slate-200 bg-white"><td className="p-4 border-r border-slate-300 font-black text-slate-800">{t("목표")}</td>{reportData.map((d, i) => <td key={i} className={`p-4 font-bold text-blue-700 ${d.isGroup ? 'bg-slate-50 border-r-2 border-slate-300' : 'border-r border-slate-200'}`}>{d.target.toFixed(2)}</td>)}<td className="p-4 font-black text-blue-800 bg-blue-50 text-base">{totalTarget.toFixed(2)}</td></tr>
-                      <tr className="border-b border-slate-200 bg-white"><td className="p-4 border-r border-slate-300 font-black text-slate-800">{t("실적")}</td>{reportData.map((d, i) => <td key={i} className={`p-4 font-bold text-rose-600 ${d.isGroup ? 'bg-slate-50 border-r-2 border-slate-300' : 'border-r border-slate-200'}`}>{d.actual.toFixed(2)}</td>)}<td className="p-4 font-black text-rose-700 bg-rose-50 text-base">{totalActual.toFixed(2)}</td></tr>
-                      <tr className="bg-slate-50"><td className="p-4 border-r border-slate-300 font-black text-slate-800">{t("달성%")}</td>{reportData.map((d, i) => { const pct = d.target ? Math.round((d.actual / d.target) * 100) : 0; return <td key={i} className={`p-4 font-black ${pct >= 100 ? 'text-blue-600' : 'text-slate-600'} ${d.isGroup ? 'border-r-2 border-slate-300' : 'border-r border-slate-200'}`}>{pct}%</td> })}<td className="p-4 font-black text-slate-800 bg-slate-200 text-base">{totalTarget ? Math.round((totalActual / totalTarget) * 100) : 0}%</td></tr>
-                    </tbody>
-                  </table>
-                </div>
+              {/* KPI 카드 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <button onClick={() => goService('all')} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-blue-300 hover:shadow transition">
+                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-blue-600"></span>{t("이번 달 서비스 접수")}</p>
+                  <p className="text-3xl font-black text-slate-800 mt-2">{casesThisMonth}<span className="text-sm font-bold text-slate-400 ml-1">{t("건")}</span></p>
+                  <p className="text-xs text-slate-500 mt-1">{t("전월")} {casesPrevMonth}{t("건")} · <span className={monthDiff > 0 ? 'text-rose-600 font-bold' : monthDiff < 0 ? 'text-emerald-600 font-bold' : ''}>{monthDiff > 0 ? `▲ ${monthDiff}` : monthDiff < 0 ? `▼ ${Math.abs(monthDiff)}` : '–'}</span></p>
+                </button>
+                <button onClick={() => goService('all', 'open')} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-blue-300 hover:shadow transition">
+                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-rose-500"></span>{t("처리 중 (미완료)")}</p>
+                  <p className="text-3xl font-black text-slate-800 mt-2">{openCaseCount}<span className="text-sm font-bold text-slate-400 ml-1">{t("건")}</span></p>
+                  <p className="text-xs text-slate-500 mt-1">{t("전체")} {allServiceCases.length}{t("건 중")}</p>
+                </button>
+                <button onClick={() => goService('pending')} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-amber-300 hover:shadow transition">
+                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-amber-500"></span>{t("QA 결재 진행 중")}</p>
+                  <p className="text-3xl font-black text-slate-800 mt-2">{qaWaitingCount}<span className="text-sm font-bold text-slate-400 ml-1">{t("건")}</span></p>
+                  <p className="text-xs text-slate-500 mt-1">{t("결재 대기 + 검토 완료")}</p>
+                </button>
+                <button onClick={() => { setActiveTab('production'); setSearchResult(null) }} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-teal-300 hover:shadow transition">
+                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-teal-500"></span>{t("등록 장비 (SN)")}</p>
+                  <p className="text-3xl font-black text-slate-800 mt-2">{equipments.length.toLocaleString()}<span className="text-sm font-bold text-slate-400 ml-1">{t("대")}</span></p>
+                  <p className="text-xs text-slate-500 mt-1">{t("생산이력 연동")}</p>
+                </button>
               </div>
 
-              {/* 메인 화면 하단 서비스 현황 요약 위젯 2종 */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* 1. 우수 대리점 위젯 */}
+              {/* 최근 서비스 이력 + 결재 현황 */}
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+                <div className="xl:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+                  <div className="flex justify-between items-center mb-4">
+                    <h4 className="font-black text-slate-800">{t("최근 서비스 이력")}</h4>
+                    <button onClick={() => goService('all')} className="text-xs font-bold text-blue-600 hover:underline">{t("전체 보기 →")}</button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm whitespace-nowrap">
+                      <thead><tr className="text-xs text-slate-500 border-b border-slate-100">
+                        <th className="py-2 pr-3 font-medium">{t("접수번호")}</th><th className="py-2 pr-3 font-medium">{t("시리얼 번호")}</th><th className="py-2 pr-3 font-medium">{t("병원/대리점")}</th><th className="py-2 pr-3 font-medium">{t("증상")}</th><th className="py-2 pr-3 font-medium">{t("연계 구분")}</th><th className="py-2 font-medium">{t("QA 결재")}</th>
+                      </tr></thead>
+                      <tbody>
+                        {recentCases.length === 0 ? (
+                          <tr><td colSpan={6} className="py-8 text-center text-slate-400">{t("데이터가 없습니다.")}</td></tr>
+                        ) : recentCases.map(sc => (
+                          <tr key={sc.id} className="border-b border-slate-50 hover:bg-slate-50 cursor-pointer" onClick={() => openReport(sc)}>
+                            <td className="py-2.5 pr-3 font-mono font-bold text-slate-800">{sc.case_number}</td>
+                            <td className="py-2.5 pr-3 font-mono text-blue-700">{sc.serial_number}</td>
+                            <td className="py-2.5 pr-3 text-slate-700 max-w-[160px] truncate">{sc.hospital_name || '-'}</td>
+                            <td className="py-2.5 pr-3 text-slate-700 max-w-[220px] truncate">{sc.symptom || sc.issue_description || '-'}</td>
+                            <td className="py-2.5 pr-3"><span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${sc.link_complaint ? 'bg-rose-50 text-rose-700 border-rose-200' : sc.link_mr ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-slate-50 text-slate-500 border-slate-200'}`}>{t(linkLabel(sc))}</span></td>
+                            <td className="py-2.5"><span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${QA_STATUS[sc.qa_status || 'none'].cls}`}>{t(QA_STATUS[sc.qa_status || 'none'].label)}</span></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex justify-between items-center mb-4">
-                    <h4 className="font-bold text-slate-800 flex items-center gap-2">{t("🏆 부품/서비스 구매 우수 대리점 TOP 10")}</h4>
-                    <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-bold">
-                      <button onClick={() => setAgencyTab('domestic')} className={`px-3 py-1 rounded-md transition ${agencyTab === 'domestic' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500'}`}>{t("국내")}</button>
-                      <button onClick={() => setAgencyTab('overseas')} className={`px-3 py-1 rounded-md transition ${agencyTab === 'overseas' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500'}`}>{t("해외")}</button>
-                    </div>
+                    <h4 className="font-black text-slate-800">{t("QA 결재 현황")}</h4>
+                    <button onClick={() => goService('pending')} className="text-xs font-bold text-blue-600 hover:underline">{t("결재하러 가기 →")}</button>
                   </div>
-                  <div className="space-y-2.5">
-                    {currentAgencies.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : currentAgencies.slice(0, 5).map(([agency, amt], idx) => (
-                      <div key={idx} className="flex justify-between items-center text-sm border-b border-slate-50 pb-2">
-                        <span onClick={() => { setAgencyModal({ name: agency, records: salesRecords.filter(s => s.customer_name === agency && (s.sales_date || '').startsWith(currentYear)) }) }} className="font-medium text-slate-700 truncate cursor-pointer hover:text-blue-600 hover:underline">
-                          <span className="text-slate-400 font-bold mr-2">{idx+1}</span>{agency}
-                        </span>
-                        <span className="font-mono font-bold text-emerald-600">₩{(amt/1000).toLocaleString(undefined, {maximumFractionDigits:0})}k</span>
+                  <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 mb-4">
+                    {qaBreakdown.map(q => q.n > 0 && <div key={q.k} className={QA_BAR[q.k]} style={{ width: `${(q.n / qaTotal) * 100}%` }} title={`${t(QA_STATUS[q.k].label)} ${q.n}`}></div>)}
+                  </div>
+                  <div className="space-y-2">
+                    {qaBreakdown.map(q => (
+                      <button key={q.k} onClick={() => goService(q.k)} className="w-full flex items-center justify-between text-sm px-2 py-1.5 rounded-lg hover:bg-slate-50">
+                        <span className="flex items-center gap-2 text-slate-700"><span className={`w-2.5 h-2.5 rounded-sm ${QA_BAR[q.k]}`}></span>{t(QA_STATUS[q.k].label)}</span>
+                        <span className="font-black text-slate-800">{q.n}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-4 pt-4 border-t border-slate-100">
+                    <p className="text-xs font-bold text-slate-500 mb-2">{t("고객불만 · MR 연계 건")} <span className="text-slate-400 font-medium">({currentYear} {linkedThisYear.length}{t("건")})</span></p>
+                    {recentLinked.length === 0 ? <p className="text-xs text-slate-400">{t("데이터가 없습니다.")}</p> : (
+                      <div className="space-y-1.5">
+                        {recentLinked.map(sc => (
+                          <button key={sc.id} onClick={() => openReport(sc)} className="w-full text-left flex items-center gap-2 text-xs hover:bg-slate-50 rounded-lg px-1.5 py-1">
+                            <span className={`shrink-0 px-1.5 py-0.5 rounded font-bold ${sc.link_complaint ? 'bg-rose-50 text-rose-700' : 'bg-violet-50 text-violet-700'}`}>{sc.link_complaint ? t("고객불만") : 'MR'}</span>
+                            <span className="font-mono text-slate-700 shrink-0">{sc.serial_number}</span>
+                            <span className="text-slate-500 truncate">{sc.complaint_ref || sc.mr_ref || sc.symptom || ''}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 모델별 / 월별 추이 / 주요 고장 증상 */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                  <h4 className="font-black text-slate-800 mb-4">{t("모델별 서비스")} <span className="text-xs font-medium text-slate-400">({currentYear})</span></h4>
+                  {modelCounts.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : (
+                    <div className="space-y-3">
+                      {modelCounts.map(([m, n], i) => (
+                        <div key={m}>
+                          <div className="flex justify-between text-xs mb-1"><span className="font-bold text-slate-700">{m}</span><span className="font-black text-slate-800">{n}</span></div>
+                          <div className="h-2 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${BAR_COLORS[i % BAR_COLORS.length]}`} style={{ width: `${(n / modelMax) * 100}%` }}></div></div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                  <h4 className="font-black text-slate-800 mb-4">{t("월별 접수 추이")} <span className="text-xs font-medium text-slate-400">({t("최근 6개월")})</span></h4>
+                  <div className="h-40 flex items-end gap-3">
+                    {monthTrend.map(m => (
+                      <div key={m.key} className="flex-1 flex flex-col items-center justify-end h-full">
+                        <span className="text-xs font-black text-slate-700 mb-1">{m.n}</span>
+                        <div className={`w-full max-w-[36px] rounded-t-md ${m.key === thisYM ? 'bg-blue-600' : 'bg-blue-200'}`} style={{ height: `${Math.max(4, (m.n / trendMax) * 100)}%` }}></div>
+                        <span className="text-[11px] text-slate-500 mt-2">{m.label}</span>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                {/* 2. 주요 고장 증상 위젯 */}
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex justify-between items-center mb-4">
-                    <h4 className="font-bold text-slate-800 flex items-center gap-2">{t("🚨 주요 고장 증상 TOP 5")}</h4>
+                    <h4 className="font-black text-slate-800">{t("🚨 주요 고장 증상 TOP 5")}</h4>
                     <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-bold">
                       <button onClick={() => setIssueTab('domestic')} className={`px-3 py-1 rounded-md transition ${issueTab === 'domestic' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500'}`}>{t("국내")}</button>
                       <button onClick={() => setIssueTab('overseas')} className={`px-3 py-1 rounded-md transition ${issueTab === 'overseas' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500'}`}>{t("해외")}</button>
                     </div>
                   </div>
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     {currentIssues.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : currentIssues.map((issue, idx) => (
                       <div key={idx} className="flex justify-between items-center text-sm bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                        <div className="pr-2 truncate">
+                        <div className="pr-2 min-w-0">
                           <span className="block text-xs font-black text-rose-500 mb-0.5">{issue.model}</span>
                           <span className="font-medium text-slate-700 truncate block text-xs">{issue.desc}</span>
                         </div>
@@ -1660,6 +1743,65 @@ const handleLogin = async (e: React.FormEvent) => {
                         </button>
                       </div>
                     ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 💰 서비스 매출 / 부품 TOP 10 / 우수 대리점 (서비스 현황 화면에서 이동) */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 lg:col-span-1">
+                  <h3 className="font-bold text-slate-500 mb-1">{t("올해 서비스 파트 총 매출 (")}{currentYear}{t("년)")}</h3>
+                  <p className="text-3xl font-black text-blue-700 mb-6 border-b border-slate-100 pb-6">₩{totalServiceSalesAmt.toLocaleString()}</p>
+                  <h4 className="font-bold text-slate-800 mb-4 flex items-center gap-2">{t("🥇 많이 판매된 부품 TOP 10")}</h4>
+                  <div className="space-y-3">
+                    {top10Parts.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : top10Parts.map(([part, amt], idx) => (
+                      <div key={idx} className="flex justify-between items-center text-sm border-b border-slate-50 pb-2">
+                        <span className="font-medium text-slate-700 truncate pr-2"><span className="text-slate-400 font-bold mr-2">{idx+1}</span>{part}</span>
+                        <span className="font-mono font-bold text-blue-600">₩{(amt/1000).toLocaleString(undefined, {maximumFractionDigits:0})}k</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 lg:col-span-2">
+                  <div>
+                    <div className="flex justify-between items-center mb-4">
+                      <h4 className="font-bold text-slate-800 flex items-center gap-2">{t("🏆 서비스/부품 구매 우수 대리점 TOP 10")}{' '}<span className="text-xs text-blue-600 font-normal">({currentYear}{t("년)")}</span></h4>
+                      <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-bold">
+                        <button 
+                          onClick={() => setAgencyTab('domestic')}
+                          className={`px-3 py-1 rounded-md transition ${agencyTab === 'domestic' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                        >
+                          
+                          {t("국내")}
+                        </button>
+                        <button 
+                          onClick={() => setAgencyTab('overseas')}
+                          className={`px-3 py-1 rounded-md transition ${agencyTab === 'overseas' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                        >
+                          
+                          {t("해외")}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="space-y-3">
+                      {currentAgencies.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : currentAgencies.map(([agency, amt], idx) => (
+                        <div key={idx} className="flex justify-between items-center text-sm border-b border-slate-50 pb-2">
+                          <span 
+                            onClick={() => {
+                              const records = salesRecords.filter(s => s.customer_name === agency && (s.sales_date || '').startsWith(currentYear))
+                              setAgencyModal({ name: agency, records })
+                            }}
+                            className="font-medium text-slate-700 truncate pr-2 cursor-pointer hover:text-blue-600 hover:underline flex items-center gap-1"
+                            title={t("클릭하여 상세 매출 이력 보기")}
+                          >
+                            <span className="text-slate-400 font-bold mr-1">{idx+1}</span>
+                            {agency}
+                          </span>
+                          <span className="font-mono font-bold text-emerald-600 whitespace-nowrap">₩{(amt/1000).toLocaleString(undefined, {maximumFractionDigits:0})}k</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2146,109 +2288,16 @@ const handleLogin = async (e: React.FormEvent) => {
               reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
           )}
 
+          {activeTab === 'dealers' && (
+            <DealersTab isAdmin={myRole === 'hq_admin'} onChanged={reloadDealers} />
+          )}
+
           {activeTab === 'links' && (
             <DocsTab docs={linkedDocs} linkCounts={linkCounts} commentCounts={commentCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} onCreateMr={createMr} />
           )}
 
           {activeTab === 'service' && (
             <div className="space-y-6 animate-fade-in">
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 lg:col-span-1">
-                  <h3 className="font-bold text-slate-500 mb-1">{t("올해 서비스 파트 총 매출 (")}{currentYear}{t("년)")}</h3>
-                  <p className="text-3xl font-black text-blue-700 mb-6 border-b border-slate-100 pb-6">₩{totalServiceSalesAmt.toLocaleString()}</p>
-                  <h4 className="font-bold text-slate-800 mb-4 flex items-center gap-2">{t("🥇 많이 판매된 부품 TOP 10")}</h4>
-                  <div className="space-y-3">
-                    {top10Parts.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : top10Parts.map(([part, amt], idx) => (
-                      <div key={idx} className="flex justify-between items-center text-sm border-b border-slate-50 pb-2">
-                        <span className="font-medium text-slate-700 truncate pr-2"><span className="text-slate-400 font-bold mr-2">{idx+1}</span>{part}</span>
-                        <span className="font-mono font-bold text-blue-600">₩{(amt/1000).toLocaleString(undefined, {maximumFractionDigits:0})}k</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-8">
-                  <div>
-                    <div className="flex justify-between items-center mb-4">
-                      <h4 className="font-bold text-slate-800 flex items-center gap-2">{t("🏆 서비스/부품 구매 우수 대리점 TOP 10")}{' '}<span className="text-xs text-blue-600 font-normal">({currentYear}{t("년)")}</span></h4>
-                      <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-bold">
-                        <button 
-                          onClick={() => setAgencyTab('domestic')}
-                          className={`px-3 py-1 rounded-md transition ${agencyTab === 'domestic' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                        >
-                          
-                          {t("국내")}
-                        </button>
-                        <button 
-                          onClick={() => setAgencyTab('overseas')}
-                          className={`px-3 py-1 rounded-md transition ${agencyTab === 'overseas' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                        >
-                          
-                          {t("해외")}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="space-y-3">
-                      {currentAgencies.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : currentAgencies.map(([agency, amt], idx) => (
-                        <div key={idx} className="flex justify-between items-center text-sm border-b border-slate-50 pb-2">
-                          <span 
-                            onClick={() => {
-                              const records = salesRecords.filter(s => s.customer_name === agency && (s.sales_date || '').startsWith(currentYear))
-                              setAgencyModal({ name: agency, records })
-                            }}
-                            className="font-medium text-slate-700 truncate pr-2 cursor-pointer hover:text-blue-600 hover:underline flex items-center gap-1"
-                            title={t("클릭하여 상세 매출 이력 보기")}
-                          >
-                            <span className="text-slate-400 font-bold mr-1">{idx+1}</span>
-                            {agency}
-                          </span>
-                          <span className="font-mono font-bold text-emerald-600 whitespace-nowrap">₩{(amt/1000).toLocaleString(undefined, {maximumFractionDigits:0})}k</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between items-center mb-4">
-                      <h4 className="font-bold text-slate-800 flex items-center gap-2">{t("🚨 제품별 주요 고장 증상 TOP 5")}</h4>
-                      <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-bold">
-                        <button 
-                          onClick={() => setIssueTab('domestic')}
-                          className={`px-3 py-1 rounded-md transition ${issueTab === 'domestic' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                        >
-                          
-                          {t("국내")}
-                        </button>
-                        <button 
-                          onClick={() => setIssueTab('overseas')}
-                          className={`px-3 py-1 rounded-md transition ${issueTab === 'overseas' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                        >
-                          
-                          {t("해외")}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="space-y-3">
-                      {currentIssues.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : currentIssues.map((issue, idx) => (
-                        <div key={idx} className="flex justify-between items-center text-sm bg-slate-50 p-3 rounded-xl border border-slate-100">
-                          <div className="pr-2 truncate">
-                            <span className="block text-xs font-black text-rose-500 mb-0.5">{issue.model}</span>
-                            <span className="font-medium text-slate-700 truncate block">{issue.desc}</span>
-                          </div>
-                          <button 
-                            onClick={() => setIssueCasesModal({ title: `${issue.model} - ${issue.desc}`, cases: issue.cases })}
-                            className="font-black text-slate-800 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-300 px-3 py-1 rounded-lg shadow-sm border border-slate-200 transition whitespace-nowrap text-xs flex items-center gap-1"
-                            title={t("클릭하여 접수 건 상세 보기")}
-                          >
-                            {issue.cases.length}{t("건 🔍")}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                 <div className="flex justify-between items-center mb-6">
                   <div className="flex items-center gap-3">
@@ -2266,6 +2315,18 @@ const handleLogin = async (e: React.FormEvent) => {
                     </button>
                   </div>
                 </div>
+                {/* 🔧 처리 상태 필터 */}
+                <div className="flex flex-wrap items-center gap-2 mb-2 text-xs font-bold">
+                  <span className="text-slate-500 mr-1">{t("처리 상태")}:</span>
+                  {(['all', 'open', 'closed'] as const).map(k => {
+                    const cnt = k === 'all' ? allServiceCases.length : allServiceCases.filter(c => k === 'open' ? c.status !== 'Closed' : c.status === 'Closed').length
+                    return (
+                      <button key={k} onClick={() => setStatusFilter(k)} className={`px-3 py-1.5 rounded-lg border transition ${statusFilter === k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>
+                        {k === 'all' ? t("전체") : k === 'open' ? t("처리 중 (미완료)") : t("완료")} <span className="opacity-70">{cnt}</span>
+                      </button>
+                    )
+                  })}
+                </div>
                 {/* ✅ 품질보증그룹 결재 상태 필터 */}
                 <div className="flex flex-wrap items-center gap-2 mb-4 text-xs font-bold">
                   <span className="text-slate-500 mr-1">{t("QA 결재")}:</span>
@@ -2280,6 +2341,11 @@ const handleLogin = async (e: React.FormEvent) => {
                   <input value={caseSearch} onChange={e => setCaseSearch(e.target.value)} placeholder={t("🔎 접수번호 / 시리얼 / 병원 / 증상 검색")}
                     className="ml-2 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-normal w-64 focus:border-blue-400 outline-none" />
                   {caseSearch && <span className="text-slate-500">{visibleCases.length}{t("건")}</span>}
+                  <span className="text-slate-500 ml-2">{t("접수일")}:</span>
+                  <input type="date" value={caseDateFrom} onChange={e => setCaseDateFrom(e.target.value)} className="border border-slate-200 rounded-lg px-2 py-1 text-xs font-normal" />
+                  <span className="text-slate-400">~</span>
+                  <input type="date" value={caseDateTo} onChange={e => setCaseDateTo(e.target.value)} className="border border-slate-200 rounded-lg px-2 py-1 text-xs font-normal" />
+                  {(caseDateFrom || caseDateTo) && <button onClick={() => { setCaseDateFrom(''); setCaseDateTo('') }} className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50">{t("기간 초기화")}</button>}
                   {isQaApprover && (
                     <div className="ml-auto flex items-center gap-2">
                       <span className="text-slate-500">{t("선택")} {selectedCaseIds.length}{t("건")}</span>
@@ -2291,14 +2357,14 @@ const handleLogin = async (e: React.FormEvent) => {
                   )}
                 </div>
                 {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")} {t("상신 전(미상신) 건도 체크하면 상신과 동시에 결재됩니다.")}</p>}
-                <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[500px] overflow-y-auto">
+                <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[calc(100vh-300px)] min-h-[400px] overflow-y-auto">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
                       <tr>{isQaApprover && (() => {
                         const pendingVisible = visibleCases.filter(c => canBulkSelect(c.qa_status)).map(c => c.id)
                         const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
                         return <th className="p-4"><input type="checkbox" title={t("결재 가능한 건 전체 선택 (결재 대기 + 상신 전)")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
-                      })()}<th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
+                      })()}<th className="p-4 cursor-pointer select-none hover:text-blue-700" onClick={() => setCaseSortAsc(v => !v)} title={t("클릭하여 정렬 순서 변경")}>{t("접수일")} {caseSortAsc ? '▲' : '▼'}</th><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("처리일")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
                     </thead>
                     <tbody>
                       {visibleCases.map((sc) => {
@@ -2310,12 +2376,14 @@ const handleLogin = async (e: React.FormEvent) => {
                               <td className="p-4"><input type="checkbox" disabled={!canBulkSelect(sc.qa_status)} checked={selectedCaseIds.includes(sc.id)}
                                 onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
                             )}
+                            <td className="p-4 font-mono font-bold text-slate-800">{caseDate(sc) || '-'}</td>
                             <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}{commentCounts[sc.id] ? <span className="ml-1.5 text-[11px] font-sans font-bold text-slate-500 no-underline" title={t("댓글")}>💬{commentCounts[sc.id]}</span> : null}</td>
                             <td className="p-4 font-mono font-bold text-blue-700 cursor-pointer hover:underline" onClick={() => handleSearch(undefined, sc.serial_number)}>{sc.serial_number}</td>
                             <td className="p-4 font-bold text-slate-800">{sc.hospital_name || '-'}</td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{causeLabel}</span></td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{actionLabel}</span></td>
                             <td className="p-4"><span className={`px-3 py-1 rounded-lg text-xs font-bold border shadow-sm ${sc.status==='Closed'?'bg-emerald-50 text-emerald-700 border-emerald-200':'bg-amber-50 text-amber-700 border-amber-200'}`}>{sc.status}</span></td>
+                            <td className="p-4 font-mono text-slate-600">{sc.processing_date || '-'}</td>
                             <td className="p-4"><span className={`px-2.5 py-1 rounded text-xs font-bold ${sc.classification==='warranty in'?'bg-blue-100 text-blue-800':'bg-slate-100 text-slate-700'}`}>{sc.classification==='warranty in'?t("Warranty In (무상)"):t("Warranty Out (유상)")}</span></td>
                             <td className="p-4 text-slate-800 font-medium truncate max-w-xs">{sc.symptom || sc.issue_description}</td>
                             <td className="p-4">
