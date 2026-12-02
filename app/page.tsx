@@ -1396,6 +1396,8 @@ const handleLogin = async (e: React.FormEvent) => {
         return isService && isCurrentYear
       })
   const totalServiceSalesAmt = serviceSales.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0)
+  // SKD 매출 (고객서비스팀) — 서비스 매출과 따로 표시
+  const skdSalesAmt = mktLines.filter(l => l.item_type === 'SKD' && String(l.sales_month || '').startsWith(String(currentYear))).reduce((a, l) => a + (Number(l.amount_krw) || 0), 0)
 
   const partsMap: Record<string, number> = {}
   serviceSales.forEach(s => { const name = s.item_name || '기타 부품'; partsMap[name] = (partsMap[name] || 0) + Number(s.amount) })
@@ -1824,7 +1826,8 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 lg:col-span-1">
                   <h3 className="font-bold text-slate-500 mb-1">{t("올해 서비스 파트 총 매출 (")}{currentYear}{t("년)")}</h3>
-                  <p className="text-3xl font-black text-blue-700 mb-6 border-b border-slate-100 pb-6">₩{totalServiceSalesAmt.toLocaleString()}</p>
+                  <p className={`text-3xl font-black text-blue-700 ${skdSalesAmt ? 'mb-2' : 'mb-6 border-b border-slate-100 pb-6'}`}>₩{totalServiceSalesAmt.toLocaleString()}</p>
+                  {skdSalesAmt ? <p className="text-sm font-bold text-orange-700 mb-6 border-b border-slate-100 pb-6">+ SKD ₩{skdSalesAmt.toLocaleString()} <span className="text-slate-400 font-medium">({t("합계")} ₩{(totalServiceSalesAmt + skdSalesAmt).toLocaleString()})</span></p> : null}
                   <h4 className="font-bold text-slate-800 mb-4 flex items-center gap-2">{t("🥇 많이 판매된 부품 TOP 10")}</h4>
                   <div className="space-y-3">
                     {top10Parts.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : top10Parts.map(([part, amt], idx) => (
