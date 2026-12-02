@@ -27,9 +27,11 @@ const HEADER_MAP: Record<string, keyof Line> = {
   '단가': 'unit_price', '매출액(외화)': 'amount_fx', '매출액(원화)': 'amount_krw', '영업담당': 'sales_rep', '담당부서': 'dept', '지역': 'region',
   '대분류': 'cat_l', '중분류': 'cat_m', '소분류': 'cat_s', '거래구분': 'trade_type', '품목구분': 'item_type', '품목구분2': 'item_type2', '품목구분3': 'item_type3',
 }
-const ITEM_TYPES = ['Service', 'Product', 'Consumable', '3rd Part', 'Option', '기타']
+// 고객서비스팀 SKD 매출로 따로 보는 품목코드 (엑셀 품목구분과 관계없이 'SKD'로 분류)
+export const SKD_CODES = ['MS0093_01', 'MS0366_00']
+const ITEM_TYPES = ['Service', 'SKD', 'Product', 'Consumable', '3rd Part', 'Option', '기타']
 const TYPE_COLOR: Record<string, string> = {
-  Service: 'bg-rose-500', Product: 'bg-blue-600', Consumable: 'bg-emerald-500', '3rd Part': 'bg-amber-500', Option: 'bg-violet-500', '기타': 'bg-slate-400',
+  Service: 'bg-rose-500', SKD: 'bg-orange-700', Product: 'bg-blue-600', Consumable: 'bg-emerald-500', '3rd Part': 'bg-amber-500', Option: 'bg-violet-500', '기타': 'bg-slate-400',
 }
 
 const num = (v: any) => {
@@ -97,6 +99,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   const amt = (l: Line) => Number(l.amount_krw) || 0
   const total = rows.reduce((a, l) => a + amt(l), 0)
   const svc = rows.filter(l => l.item_type === 'Service').reduce((a, l) => a + amt(l), 0)
+  const skd = rows.filter(l => l.item_type === 'SKD').reduce((a, l) => a + amt(l), 0)
   const dom = rows.filter(l => l.region === '국내').reduce((a, l) => a + amt(l), 0)
   const ovs = rows.filter(l => l.region === '해외').reduce((a, l) => a + amt(l), 0)
 
@@ -166,7 +169,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
           continent: txt(o.continent), country: txt(o.country), customer_name: txt(o.customer_name), item_code: txt(o.item_code), item_name: txt(o.item_name),
           spec: txt(o.spec), qty: num(o.qty), currency: txt(o.currency), fx_rate: num(o.fx_rate), unit_price: num(o.unit_price), amount_fx: num(o.amount_fx),
           amount_krw: num(o.amount_krw), sales_rep: txt(o.sales_rep), dept: txt(o.dept), region: txt(o.region), cat_l: txt(o.cat_l), cat_m: txt(o.cat_m),
-          cat_s: txt(o.cat_s), trade_type: txt(o.trade_type), item_type: txt(o.item_type), item_type2: txt(o.item_type2), item_type3: txt(o.item_type3), batch,
+          cat_s: txt(o.cat_s), trade_type: txt(o.trade_type), item_type: SKD_CODES.includes(String(txt(o.item_code) || '')) ? 'SKD' : txt(o.item_type), item_type2: txt(o.item_type2), item_type3: txt(o.item_type3), batch,
         }
       }).filter(l => l.sales_month && l.customer_name)
       if (parsed.length === 0) { setUploading(false); return alert(t("올릴 데이터가 없습니다. 'DB' 시트와 머리글(거래처명, 매출월, 매출액(원화) 등)을 확인해 주세요.")) }
@@ -249,7 +252,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
           {/* KPI */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className={card}><p className="text-xs font-bold text-slate-500">{t('매출 합계')}</p><p className="text-2xl font-black text-slate-800 mt-1">{eok(total)}</p><p className="text-[11px] text-slate-400 mt-1">{won(total)} · {rows.length.toLocaleString()}{t('건')}</p></div>
-            <div className={card}><p className="text-xs font-bold text-rose-600">🛠️ {t('서비스 매출')}</p><p className="text-2xl font-black text-rose-600 mt-1">{eok(svc)}</p><p className="text-[11px] text-slate-400 mt-1">{total ? `${((svc / total) * 100).toFixed(1)}% ${t('비중')}` : '-'}</p></div>
+            <div className={card}><p className="text-xs font-bold text-rose-600">🛠️ {t('서비스 매출')}</p><p className="text-2xl font-black text-rose-600 mt-1">{eok(svc)}</p><p className="text-[11px] text-slate-400 mt-1">{total ? `${((svc / total) * 100).toFixed(1)}% ${t('비중')}` : '-'}</p>{skd ? <p className="text-[11px] font-bold text-orange-700 mt-1">+ SKD {eok(skd)} → {t('합계')} {eok(svc + skd)}</p> : null}</div>
             <div className={card}><p className="text-xs font-bold text-emerald-700">{t('국내')}</p><p className="text-2xl font-black text-emerald-700 mt-1">{eok(dom)}</p></div>
             <div className={card}><p className="text-xs font-bold text-violet-700">{t('해외')}</p><p className="text-2xl font-black text-violet-700 mt-1">{eok(ovs)}</p></div>
           </div>
