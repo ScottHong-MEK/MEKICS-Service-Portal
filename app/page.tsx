@@ -13,7 +13,7 @@ import { CommentThread } from './components/Comments'
 import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
-import { DealersTab } from './components/Dealers'
+import { DealersTab, DealerPicker } from './components/Dealers'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -40,7 +40,7 @@ const linkMissingRef = (l: LinkFields) => (l.link_complaint && !l.complaint_ref.
 
 // 📝 수정 이력에 보여줄 항목 이름
 const FIELD_LABELS: Record<string, string> = {
-  hospital_name: '병원/대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
+  hospital_name: '병원명', dealer_code: '대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
   symptom: '증상', problem_description: '접수 내용', priority: '우선순위', remark: '비고', status: '상태',
   classification: '워런티 구분', cause_code: '대표증상원인', action_code: '대표처리구분',
   cause_analysis: '원인 분석', repair_info: '수리 결과', repair_period: '수리 기간', repair_cost: '수리비',
@@ -295,7 +295,7 @@ export default function Dashboard() {
   const [serviceForm, setServiceForm] = useState({
     hospital_name: '', contact_person: '', contact_phone: '', email: '',
     symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-    cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas'
+    cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas', dealer_code: ''
   })
 
   // 👤 로그인 사용자 역할 (품질보증그룹 결재 권한 판단용)
@@ -632,7 +632,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
     const { data: inst } = await supabase.from('installations').select('*').eq('serial_number', cleanSn).order('install_date', { ascending: false, nullsFirst: false }).limit(1).maybeSingle()
 
-    const hospital = inst?.hospital_name || sales?.customer_name || ''
+    const hospital = inst?.hospital_name || ''   // 병원명은 설치확인서 기준 (매출 거래처는 대리점이라 제외)
     const model = getModelFromSN(cleanSn, eq?.model_name)
 
     // 보증: 설치확인서 설치일 → 출고일(없으면 매출일) → 제조일, 기본 2년
@@ -648,6 +648,7 @@ const handleLogin = async (e: React.FormEvent) => {
     const dealerRegion = eq?.dealer_code ? dealerRegions[eq.dealer_code] : ''
     setServiceForm(prev => ({
       ...prev, hospital_name: hospital, classification: isWarrantyIn ? 'warranty in' : 'warranty out',
+      dealer_code: eq?.dealer_code || '',
       region: dealerRegion === 'domestic' || dealerRegion === 'overseas' ? dealerRegion : prev.region
     }))
   }
@@ -656,6 +657,18 @@ const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newServiceSn.trim()) return alert(t("시리얼 번호를 입력해주세요."))
     if (!serviceForm.region) return alert(t("국내 / 해외 구분을 선택해 주세요."))
+    // 생산이력에 없는 시리얼이면 장비를 먼저 등록 (서비스 접수 시 자동등록)
+    {
+      const sn = newServiceSn.trim().toUpperCase()
+      const { data: exist } = await supabase.from('equipments').select('serial_number').eq('serial_number', sn).maybeSingle()
+      if (!exist) {
+        const { error: eqErr } = await supabase.from('equipments').insert([{
+          serial_number: sn, model_name: autoFetchedInfo.product_model || getModelFromSN(sn),
+          status: '자동등록(서비스 접수)', source: 'service', dealer_code: serviceForm.dealer_code || null,
+        }])
+        if (eqErr) return alert(`${t("장비 자동 등록 실패")}: ${eqErr.message}`)
+      }
+    }
     const caseNo = `CS-${Date.now().toString().slice(-6)}`
 
     setUploadingFiles(true)
@@ -675,7 +688,7 @@ const handleLogin = async (e: React.FormEvent) => {
       contact_phone: serviceForm.contact_phone,
       email: serviceForm.email,
       product_model: autoFetchedInfo.product_model,
-      dealer_code: autoFetchedInfo.dealer_code ?? null,
+      dealer_code: serviceForm.dealer_code || autoFetchedInfo.dealer_code || null,
       symptom: serviceForm.symptom,
       problem_description: serviceForm.problem_description,
       priority: serviceForm.priority,
@@ -703,7 +716,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-        cause_code: 'X', action_code: 'PC00', remark: '', region: ''
+        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: ''
       })
       loadServiceData()
     } else {
@@ -726,6 +739,7 @@ const handleLogin = async (e: React.FormEvent) => {
       cause_analysis: ef.cause_analysis, repair_info: ef.repair_info, resolution_note: ef.repair_info,
       repair_period: ef.repair_period, processing_date: ef.processing_date || null, repair_cost: Number(ef.repair_cost) || 0, inspector: ef.inspector,
       region: ef.region || null,
+      dealer_code: ef.dealer_code || null,
     }
     if (submit) { patch.status = 'Closed'; patch.qa_status = 'pending' }
     const { data: saved, error } = await supabase.from('service_cases').update(patch).eq('id', reportModalCase.id).select().maybeSingle()
@@ -917,6 +931,7 @@ const handleLogin = async (e: React.FormEvent) => {
       cause_analysis: sc.cause_analysis || '', repair_info: sc.repair_info || '', repair_period: sc.repair_period || '',
       processing_date: sc.processing_date || new Date().toISOString().slice(0, 10), repair_cost: sc.repair_cost || 0, inspector: sc.inspector || myName,
       region: regionOf(sc),
+      dealer_code: sc.dealer_code || equipments.find(e => e.serial_number === sc.serial_number)?.dealer_code || '',
     }
     setEf(efInit)
     setEfOrig(efInit)
@@ -1439,7 +1454,8 @@ const handleLogin = async (e: React.FormEvent) => {
         '접수번호': c.case_number, 
         '시리얼번호': c.serial_number, 
         '국내/해외': regionOf(c) === 'domestic' ? '국내' : regionOf(c) === 'overseas' ? '해외' : '-',
-        '병원/대리점': c.hospital_name || '-', 
+        '대리점': (() => { const dc = c.dealer_code || equipments.find(e => e.serial_number === c.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })(),
+        '병원명': c.hospital_name || '-', 
         '담당자': c.contact_person || '-',
         '모델명': c.product_model || equipments.find(e=>e.serial_number===c.serial_number)?.model_name || '-',
         '대표증상원인': causeLabel,
@@ -2383,7 +2399,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         const pendingVisible = visibleCases.filter(c => canBulkSelect(c.qa_status)).map(c => c.id)
                         const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
                         return <th className="p-4"><input type="checkbox" title={t("결재 가능한 건 전체 선택 (결재 대기 + 상신 전)")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
-                      })()}<th className="p-4 cursor-pointer select-none hover:text-blue-700" onClick={() => setCaseSortAsc(v => !v)} title={t("클릭하여 정렬 순서 변경")}>{t("접수일")} {caseSortAsc ? '▲' : '▼'}</th><th className="p-4">{t("구분")}</th><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("처리일")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
+                      })()}<th className="p-4 cursor-pointer select-none hover:text-blue-700" onClick={() => setCaseSortAsc(v => !v)} title={t("클릭하여 정렬 순서 변경")}>{t("접수일")} {caseSortAsc ? '▲' : '▼'}</th><th className="p-4">{t("구분")}</th><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("대리점 / 병원")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("처리일")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
                     </thead>
                     <tbody>
                       {visibleCases.map((sc) => {
@@ -2399,7 +2415,10 @@ const handleLogin = async (e: React.FormEvent) => {
                             <td className="p-4">{(() => { const rg = regionOf(sc); return rg ? <span className={`px-2 py-0.5 rounded text-xs font-bold ${rg === 'domestic' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t(REGION_KO[rg])}</span> : <span className="text-slate-400">-</span> })()}</td>
                             <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}{commentCounts[sc.id] ? <span className="ml-1.5 text-[11px] font-sans font-bold text-slate-500 no-underline" title={t("댓글")}>💬{commentCounts[sc.id]}</span> : null}</td>
                             <td className="p-4 font-mono font-bold text-blue-700 cursor-pointer hover:underline" onClick={() => handleSearch(undefined, sc.serial_number)}>{sc.serial_number}</td>
-                            <td className="p-4 font-bold text-slate-800">{sc.hospital_name || '-'}</td>
+                            <td className="p-4">
+                              <div className="font-bold text-slate-800 truncate max-w-[220px]">{(() => { const dc = sc.dealer_code || equipments.find(e => e.serial_number === sc.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })()}</div>
+                              {sc.hospital_name ? <div className="text-xs text-slate-500 truncate max-w-[220px]">{sc.hospital_name}</div> : null}
+                            </td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{causeLabel}</span></td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{actionLabel}</span></td>
                             <td className="p-4"><span className={`px-3 py-1 rounded-lg text-xs font-bold border shadow-sm ${sc.status==='Closed'?'bg-emerald-50 text-emerald-700 border-emerald-200':'bg-amber-50 text-amber-700 border-amber-200'}`}>{sc.status}</span></td>
@@ -2667,7 +2686,7 @@ const handleLogin = async (e: React.FormEvent) => {
                 {newServiceSn.trim() && (
                   <div className="grid grid-cols-2 gap-3 text-xs bg-white p-4 rounded-xl border border-blue-200 mt-2">
                     <div><span className="text-slate-500">{t("조회 모델:")}</span> <strong className="text-slate-800">{autoFetchedInfo.product_model}</strong></div>
-                    <div><span className="text-slate-500">{t("자동매칭 대리점:")}</span> <strong className="text-blue-700">{autoFetchedInfo.hospital_name}</strong></div>
+                    <div><span className="text-slate-500">{t("출고처(대리점):")}</span> <strong className="text-blue-700">{autoFetchedInfo.dealer_code ? `${dealers[autoFetchedInfo.dealer_code] || ''} (${autoFetchedInfo.dealer_code})` : t("생산이력에 없음 (접수 시 자동 등록)")}</strong></div>
                     <div className="col-span-2 pt-1 border-t flex items-center justify-between">
                       <span className="text-slate-500">{t("자동 워런티 판별:")}</span>
                       <span className={`px-2.5 py-0.5 rounded font-black text-xs ${autoFetchedInfo.isWarrantyIn ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
@@ -2723,7 +2742,30 @@ const handleLogin = async (e: React.FormEvent) => {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("고객사명 (병원)")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("무상 / 유상")} <span className="text-rose-500">*</span> <span className="text-[11px] font-normal text-slate-400">{t("보증기간과 다르게 처리할 수 있습니다.")}</span></label>
+                  <div className="flex gap-2">
+                    {(['warranty in', 'warranty out'] as const).map(k => (
+                      <button key={k} type="button" onClick={() => setServiceForm({ ...serviceForm, classification: k })}
+                        className={`flex-1 py-2.5 rounded-xl border-2 font-bold transition ${serviceForm.classification === k ? (k === 'warranty in' ? 'bg-blue-600 border-blue-600 text-white' : 'bg-slate-700 border-slate-700 text-white') : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                        {k === 'warranty in' ? t("무상 (Warranty In)") : t("유상 (Warranty Out)")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t("처리 대리점")} <span className="text-[11px] font-normal text-slate-400">{t("본사 직접 처리 시 맨 위 '본사' 선택")}</span></label>
+                  <DealerPicker dealers={dealers} value={serviceForm.dealer_code}
+                    onChange={code => {
+                      const rg = code ? dealerRegions[code] : ''
+                      setServiceForm({ ...serviceForm, dealer_code: code, region: rg === 'domestic' || rg === 'overseas' ? rg : serviceForm.region })
+                    }}
+                    className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold focus:border-blue-500 outline-none" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t("병원명")}</label>
                   <input type="text" value={serviceForm.hospital_name} onChange={e => setServiceForm({...serviceForm, hospital_name: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
                 </div>
                 <div>
@@ -2967,6 +3009,13 @@ const handleLogin = async (e: React.FormEvent) => {
                           <option value="overseas">{R("Overseas", "해외")}</option>
                         </select>
                       ) : (regionOf(reportModalCase) === 'domestic' ? R("Domestic", "국내") : regionOf(reportModalCase) === 'overseas' ? R("Overseas", "해외") : '-')}</td>
+                    </tr>
+                    <tr className="border-b border-slate-900">
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Distributor", "대리점")}</td>
+                      <td colSpan={3} className="p-2 font-bold">{editMode ? (
+                        <DealerPicker dealers={dealers} value={ef.dealer_code || ''} onChange={code => setEf({ ...ef, dealer_code: code })}
+                          className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" />
+                      ) : (() => { const dc = reportModalCase.dealer_code || equipments.find(e => e.serial_number === reportModalCase.serial_number)?.dealer_code; return dc ? `${dealers[dc] || ''} (${dc})` : '-' })()}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Name of Hospital", "병원명")}</td>
