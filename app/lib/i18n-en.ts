@@ -795,4 +795,6 @@ export const en: Record<string, string> = {
   '국내 / 해외 구분': 'Domestic / Overseas',
   '출고처 정보로 자동 선택되며, 바꿀 수 있습니다.': 'Auto-selected from the shipping record; you can change it.',
   '국내 / 해외 구분을 선택해 주세요.': 'Please select Domestic or Overseas.',
+  '국가 검색 (예: 대한, Eg, 이집)': 'Search country (e.g. Kor, Eg)',
+  '지사': 'Branch',
 }

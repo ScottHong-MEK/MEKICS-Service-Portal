@@ -7,9 +7,11 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { fetchAll } from '../lib/fetchAll'
 import { useLang } from '../lib/i18n'
+import { searchCountries, countryLabel } from '../lib/countries'
 
-export type DealerGrade = 'exclusive' | 'non_exclusive' | 'partner'
+export type DealerGrade = 'branch' | 'exclusive' | 'non_exclusive' | 'partner'
 export type Dealer = {
   code: string; name: string; country: string | null; is_active: boolean
   region: 'domestic' | 'overseas' | null; grade: DealerGrade | null
@@ -20,8 +22,9 @@ export type DealerContact = {
   phone: string | null; email: string | null; is_primary: boolean; note: string | null
 }
 
-export const GRADE_LABEL: Record<DealerGrade, string> = { exclusive: '독점', non_exclusive: '비독점', partner: '파트너' }
+export const GRADE_LABEL: Record<DealerGrade, string> = { branch: '지사', exclusive: '독점', non_exclusive: '비독점', partner: '파트너' }
 const GRADE_CLS: Record<DealerGrade, string> = {
+  branch: 'bg-rose-50 text-rose-700 border-rose-200',
   exclusive: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   non_exclusive: 'bg-sky-50 text-sky-700 border-sky-200',
   partner: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -37,8 +40,44 @@ export function GradeBadge({ grade }: { grade: DealerGrade | null }) {
   return <span className={`px-2.5 py-1 rounded text-xs font-bold border ${GRADE_CLS[grade]}`}>{t(GRADE_LABEL[grade])}</span>
 }
 
+// 🌍 국가 입력: 직접 입력하면 아래 목록에서 자동으로 찾아줌 (한글·영문·코드 모두 검색)
+export function CountryInput({ value, onChange, className = '' }: { value: string; onChange: (v: string) => void; className?: string }) {
+  const { t, lang } = useLang()
+  const [open, setOpen] = useState(false)
+  const [hi, setHi] = useState(0)
+  const list = useMemo(() => searchCountries(value || '', 12), [value])
+  const pick = (ko: string) => { onChange(ko); setOpen(false) }
+  return (
+    <div className="relative">
+      <input value={value} placeholder={t('국가 검색 (예: 대한, Eg, 이집)')}
+        onChange={e => { onChange(e.target.value); setOpen(true); setHi(0) }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={e => {
+          if (!open || list.length === 0) return
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(h + 1, list.length - 1)) }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)) }
+          else if (e.key === 'Enter') { e.preventDefault(); pick(list[hi].ko) }
+          else if (e.key === 'Escape') setOpen(false)
+        }}
+        className={className} autoComplete="off" />
+      {open && list.length > 0 && (
+        <ul className="absolute z-50 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg text-sm">
+          {list.map((c, i) => (
+            <li key={c.code} onMouseDown={e => { e.preventDefault(); pick(c.ko) }} onMouseEnter={() => setHi(i)}
+              className={`px-3 py-2 cursor-pointer flex justify-between gap-2 ${i === hi ? 'bg-blue-50 text-blue-800' : 'text-slate-700'}`}>
+              <span className="font-bold">{lang === 'ko' ? c.ko : c.en}</span>
+              <span className="text-xs text-slate-400 truncate">{lang === 'ko' ? c.en : c.ko} · {c.code}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChanged?: () => void }) {
-  const { t } = useLang()
+  const { t, lang } = useLang()
   const [rows, setRows] = useState<Dealer[]>([])
   const [contacts, setContacts] = useState<DealerContact[]>([])
   const [loading, setLoading] = useState(true)
@@ -50,13 +89,17 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
 
   const load = async () => {
     setLoading(true)
-    const [d, c] = await Promise.all([
-      supabase.from('dealers').select('*').order('code').limit(5000),
-      supabase.from('dealer_contacts').select('*').order('is_primary', { ascending: false }).order('name').limit(10000),
-    ])
-    if (d.error) alert(`${t('불러오기 실패')}: ${d.error.message}`)
-    setRows((d.data || []) as Dealer[])
-    setContacts((c.data || []) as DealerContact[])
+    // Supabase는 한 번에 1,000건까지만 주므로 fetchAll 로 끝까지 가져옴 (거래처 1,600곳 이상)
+    try {
+      const [d, c] = await Promise.all([
+        fetchAll((f, to) => supabase.from('dealers').select('*').order('code').range(f, to)),
+        fetchAll((f, to) => supabase.from('dealer_contacts').select('*').order('is_primary', { ascending: false }).order('name').range(f, to)),
+      ])
+      setRows(d as Dealer[])
+      setContacts(c as DealerContact[])
+    } catch (err: any) {
+      alert(`${t('불러오기 실패')}: ${err.message}`)
+    }
     setLoading(false)
   }
   useEffect(() => { load() }, [])   // eslint-disable-line react-hooks/exhaustive-deps
@@ -76,7 +119,7 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
       if (grade !== 'all' && grade !== 'none' && r.grade !== grade) return false
       if (!k) return true
       const cs = byDealer[r.code] || []
-      return [r.code, r.name, r.country, r.address, r.note, ...cs.flatMap(c => [c.name, c.email, c.phone])]
+      return [r.code, r.name, r.country, countryLabel(r.country, 'en'), r.address, r.note, ...cs.flatMap(c => [c.name, c.email, c.phone])]
         .some(v => String(v || '').toLowerCase().includes(k))
     })
   }, [rows, q, region, grade, showInactive, byDealer])
@@ -105,7 +148,7 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
             </button>
           ))}
           <span className="text-slate-500 ml-4 mr-1">{t('대리점 등급')}:</span>
-          {(['all', 'exclusive', 'non_exclusive', 'partner', 'none'] as const).map(k => (
+          {(['all', 'branch', 'exclusive', 'non_exclusive', 'partner', 'none'] as const).map(k => (
             <button key={k} onClick={() => setGrade(k)} className={chip(grade === k)}>
               {k === 'all' ? t('전체') : k === 'none' ? t('미지정') : t(GRADE_LABEL[k])}{' '}
               <span className="opacity-70">{k === 'all' ? count(() => true) : k === 'none' ? count(r => !r.grade) : count(r => r.grade === k)}</span>
@@ -142,7 +185,7 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
                     <td className="p-3 font-mono font-black text-blue-700">{r.code}</td>
                     <td className="p-3 font-bold text-slate-800 max-w-[280px] truncate">{r.name}</td>
                     <td className="p-3">{r.region ? <span className={`px-2 py-0.5 rounded text-xs font-bold ${r.region === 'domestic' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t(REGION_LABEL[r.region])}</span> : '-'}</td>
-                    <td className="p-3 text-slate-600">{r.country || '-'}</td>
+                    <td className="p-3 text-slate-600">{countryLabel(r.country, lang) || '-'}</td>
                     <td className="p-3"><GradeBadge grade={r.grade} /></td>
                     <td className="p-3 text-slate-800">{main ? <>{main.name}{main.position ? <span className="text-xs text-slate-400 ml-1">({main.position})</span> : null}</> : <span className="text-slate-400">-</span>}</td>
                     <td className="p-3 font-mono text-slate-600">{main?.phone || '-'}</td>
@@ -269,12 +312,13 @@ function DealerEditorModal({ initial, isNew, isAdmin, existingCodes, initialCont
           </div>
           <div>
             <label className={lbl}>{t('국가')}</label>
-            <input value={d.country || ''} onChange={e => setF('country', e.target.value)} className={inp} placeholder="Turkey" />
+            <CountryInput value={d.country || ''} onChange={v => setF('country', v)} className={inp} />
           </div>
           <div>
             <label className={lbl}>{t('대리점 등급')}</label>
             <select value={d.grade || ''} onChange={e => setF('grade', e.target.value || null)} className={inp}>
               <option value="">{t('미지정')}</option>
+              <option value="branch">{t('지사')}</option>
               <option value="exclusive">{t('독점')}</option>
               <option value="non_exclusive">{t('비독점')}</option>
               <option value="partner">{t('파트너')}</option>
