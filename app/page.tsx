@@ -14,7 +14,7 @@ import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { DealersTab, DealerPicker } from './components/Dealers'
-import { SalesAnalysisTab } from './components/SalesAnalysis'
+import { SalesAnalysisTab, inSeg } from './components/SalesAnalysis'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -244,7 +244,7 @@ export default function Dashboard() {
   // 매출 DB 다시 읽기 (처음 로딩 + 매출 엑셀 업로드 직후 → 종합 대시보드에 바로 반영)
   const reloadMktLines = async () => {
     try {
-      const ml = await fetchAll((f, t) => supabase.from('sales_lines').select('sales_date, sales_month, customer_name, item_name, item_code, item_type, region, amount_krw').order('id').range(f, t))
+      const ml = await fetchAll((f, t) => supabase.from('sales_lines').select('sales_date, sales_month, customer_name, item_name, item_code, item_type, region, trade_type, dept, amount_krw').order('id').range(f, t))
       setMktLines(ml)
     } catch { /* 매출 DB 미업로드 시 무시 */ }
   }
@@ -1386,9 +1386,9 @@ const handleLogin = async (e: React.FormEvent) => {
   const maxVal = Math.max(...reportData.map(d => Math.max(d.target, d.actual))) * 1.2
 
   // --- 서비스 파트 통계 및 탭 가공 ---
-  // 서비스 매출: 마케팅팀 매출 DB(품목구분 = Service)가 있으면 그것을, 없으면 예전 매출 데이터를 사용
+  // 서비스 매출: 마케팅팀 매출 DB가 있으면 '담당부서 = 서비스, 거래구분 ≠ SKD'(매출 분석의 '서비스'와 같은 기준), 없으면 예전 매출 데이터
   const serviceSales = mktLines.length
-    ? mktLines.filter(l => l.item_type === 'Service' && String(l.sales_month || '').startsWith(String(currentYear)))
+    ? mktLines.filter(l => inSeg(l, '서비스') && String(l.sales_month || '').startsWith(String(currentYear)))
         .map(l => ({ ...l, amount: Number(l.amount_krw) || 0, market_type: l.region, item_type: '서비스', serial_number: '' }))
     : salesRecords.filter(s => {
         const isService = s.item_type === '서비스'
@@ -1396,8 +1396,6 @@ const handleLogin = async (e: React.FormEvent) => {
         return isService && isCurrentYear
       })
   const totalServiceSalesAmt = serviceSales.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0)
-  // SKD 매출 (고객서비스팀) — 서비스 매출과 따로 표시
-  const skdSalesAmt = mktLines.filter(l => l.item_type === 'SKD' && String(l.sales_month || '').startsWith(String(currentYear))).reduce((a, l) => a + (Number(l.amount_krw) || 0), 0)
 
   const partsMap: Record<string, number> = {}
   serviceSales.forEach(s => { const name = s.item_name || '기타 부품'; partsMap[name] = (partsMap[name] || 0) + Number(s.amount) })
@@ -1826,8 +1824,7 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 lg:col-span-1">
                   <h3 className="font-bold text-slate-500 mb-1">{t("올해 서비스 파트 총 매출 (")}{currentYear}{t("년)")}</h3>
-                  <p className={`text-3xl font-black text-blue-700 ${skdSalesAmt ? 'mb-2' : 'mb-6 border-b border-slate-100 pb-6'}`}>₩{totalServiceSalesAmt.toLocaleString()}</p>
-                  {skdSalesAmt ? <p className="text-sm font-bold text-orange-700 mb-6 border-b border-slate-100 pb-6">+ SKD ₩{skdSalesAmt.toLocaleString()} <span className="text-slate-400 font-medium">({t("합계")} ₩{(totalServiceSalesAmt + skdSalesAmt).toLocaleString()})</span></p> : null}
+                  <p className="text-3xl font-black text-blue-700 mb-6 border-b border-slate-100 pb-6">₩{totalServiceSalesAmt.toLocaleString()}</p>
                   <h4 className="font-bold text-slate-800 mb-4 flex items-center gap-2">{t("🥇 많이 판매된 부품 TOP 10")}</h4>
                   <div className="space-y-3">
                     {top10Parts.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t("데이터가 없습니다.")}</p> : top10Parts.map(([part, amt], idx) => (

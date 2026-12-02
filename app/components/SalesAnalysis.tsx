@@ -27,11 +27,19 @@ const HEADER_MAP: Record<string, keyof Line> = {
   '단가': 'unit_price', '매출액(외화)': 'amount_fx', '매출액(원화)': 'amount_krw', '영업담당': 'sales_rep', '담당부서': 'dept', '지역': 'region',
   '대분류': 'cat_l', '중분류': 'cat_m', '소분류': 'cat_s', '거래구분': 'trade_type', '품목구분': 'item_type', '품목구분2': 'item_type2', '품목구분3': 'item_type3',
 }
-// 고객서비스팀 SKD 매출로 따로 보는 품목코드 (엑셀 품목구분과 관계없이 'SKD'로 분류)
-export const SKD_CODES = ['MS0093_01', 'MS0366_00']
-const ITEM_TYPES = ['Service', 'SKD', 'Product', 'Consumable', '3rd Part', 'Option', '기타']
+const ITEM_TYPES = ['Service', 'Product', 'Consumable', '3rd Part', 'Option', '기타']
+// 매출 구분 — 마케팅팀 엑셀의 '지역 / 거래구분 / 담당부서' 값 그대로 사용
+//  국내·해외 = 지역, 지사 = 거래구분 '지사-…', SKD = 거래구분 'SKD', 서비스 = 담당부서 '서비스' 중 SKD 제외 (보상판매 장비 포함)
+export type SalesSeg = 'all' | '국내' | '해외' | '지사' | 'SKD' | '서비스'
+export const SALES_SEGS: SalesSeg[] = ['all', '국내', '해외', '지사', 'SKD', '서비스']
+export const inSeg = (l: { region?: string | null; trade_type?: string | null; dept?: string | null }, s: SalesSeg) =>
+  s === 'all' ? true
+  : s === '국내' || s === '해외' ? l.region === s
+  : s === '지사' ? String(l.trade_type || '').startsWith('지사')
+  : s === 'SKD' ? l.trade_type === 'SKD'
+  : l.dept === '서비스' && l.trade_type !== 'SKD'
 const TYPE_COLOR: Record<string, string> = {
-  Service: 'bg-rose-500', SKD: 'bg-orange-700', Product: 'bg-blue-600', Consumable: 'bg-emerald-500', '3rd Part': 'bg-amber-500', Option: 'bg-violet-500', '기타': 'bg-slate-400',
+  Service: 'bg-rose-500', Product: 'bg-blue-600', Consumable: 'bg-emerald-500', '3rd Part': 'bg-amber-500', Option: 'bg-violet-500', '기타': 'bg-slate-400',
 }
 
 const num = (v: any) => {
@@ -64,7 +72,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   const [uploading, setUploading] = useState(false)
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [region, setRegion] = useState<'all' | '국내' | '해외'>('all')
+  const [region, setRegion] = useState<SalesSeg>('all')
   const [types, setTypes] = useState<string[]>([])          // 비어 있으면 전체
   const [assign, setAssign] = useState<Record<string, string>>({})
 
@@ -87,21 +95,19 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   const months = useMemo(() => Array.from(new Set(lines.map(l => l.sales_month).filter(Boolean) as string[])).sort(), [lines])
   useEffect(() => { if (months.length && !from) { setFrom(months[0]); setTo(months[months.length - 1]) } }, [months])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const rows = useMemo(() => lines.filter(l => {
+  // base: 기간 + 품목구분만 적용 (카드용) / rows: 구분까지 적용 (그래프·표용)
+  const base = useMemo(() => lines.filter(l => {
     const m = l.sales_month || ''
     if (from && m < from) return false
     if (to && m > to) return false
-    if (region !== 'all' && l.region !== region) return false
     if (types.length && !types.includes(l.item_type || '기타')) return false
     return true
-  }), [lines, from, to, region, types])
+  }), [lines, from, to, types])
+  const rows = useMemo(() => base.filter(l => inSeg(l, region)), [base, region])
 
   const amt = (l: Line) => Number(l.amount_krw) || 0
-  const total = rows.reduce((a, l) => a + amt(l), 0)
-  const svc = rows.filter(l => l.item_type === 'Service').reduce((a, l) => a + amt(l), 0)
-  const skd = rows.filter(l => l.item_type === 'SKD').reduce((a, l) => a + amt(l), 0)
-  const dom = rows.filter(l => l.region === '국내').reduce((a, l) => a + amt(l), 0)
-  const ovs = rows.filter(l => l.region === '해외').reduce((a, l) => a + amt(l), 0)
+  const baseTotal = base.reduce((a, l) => a + amt(l), 0)
+  const segAmt = (k: SalesSeg) => base.filter(l => inSeg(l, k)).reduce((a, l) => a + amt(l), 0)
 
   const dealerOf = (name?: string | null) => (name ? map[name] : null) || null
   const custLabel = (name: string) => { const c = dealerOf(name); return c ? `${dealers[c] || name}` : name }
@@ -169,7 +175,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
           continent: txt(o.continent), country: txt(o.country), customer_name: txt(o.customer_name), item_code: txt(o.item_code), item_name: txt(o.item_name),
           spec: txt(o.spec), qty: num(o.qty), currency: txt(o.currency), fx_rate: num(o.fx_rate), unit_price: num(o.unit_price), amount_fx: num(o.amount_fx),
           amount_krw: num(o.amount_krw), sales_rep: txt(o.sales_rep), dept: txt(o.dept), region: txt(o.region), cat_l: txt(o.cat_l), cat_m: txt(o.cat_m),
-          cat_s: txt(o.cat_s), trade_type: txt(o.trade_type), item_type: SKD_CODES.includes(String(txt(o.item_code) || '')) ? 'SKD' : txt(o.item_type), item_type2: txt(o.item_type2), item_type3: txt(o.item_type3), batch,
+          cat_s: txt(o.cat_s), trade_type: txt(o.trade_type), item_type: txt(o.item_type), item_type2: txt(o.item_type2), item_type3: txt(o.item_type3), batch,
         }
       }).filter(l => l.sales_month && l.customer_name)
       if (parsed.length === 0) { setUploading(false); return alert(t("올릴 데이터가 없습니다. 'DB' 시트와 머리글(거래처명, 매출월, 매출액(원화) 등)을 확인해 주세요.")) }
@@ -227,8 +233,8 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
         <select value={from} onChange={e => setFrom(e.target.value)} className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs">{months.map(m => <option key={m} value={m}>{m}</option>)}</select>
         <span className="text-slate-400">~</span>
         <select value={to} onChange={e => setTo(e.target.value)} className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs">{months.map(m => <option key={m} value={m}>{m}</option>)}</select>
-        <span className="text-xs font-bold text-slate-500 ml-3">{t('지역')}:</span>
-        {(['all', '국내', '해외'] as const).map(k => <button key={k} onClick={() => setRegion(k)} className={chip(region === k)}>{k === 'all' ? t('전체') : t(k)}</button>)}
+        <span className="text-xs font-bold text-slate-500 ml-3">{t('구분')}:</span>
+        {SALES_SEGS.map(k => <button key={k} onClick={() => setRegion(k)} className={chip(region === k)}>{k === 'all' ? t('전체') : t(k)}</button>)}
         <span className="text-xs font-bold text-slate-500 ml-3">{t('품목구분')}:</span>
         <button onClick={() => setTypes([])} className={chip(types.length === 0)}>{t('전체')}</button>
         {ITEM_TYPES.map(k => <button key={k} onClick={() => setTypes(ts => ts.includes(k) ? ts.filter(x => x !== k) : [...ts, k])} className={chip(types.includes(k))}>{k === 'Service' ? `🛠️ ${k}` : k}</button>)}
@@ -250,11 +256,14 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
       ) : (
         <>
           {/* KPI */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className={card}><p className="text-xs font-bold text-slate-500">{t('매출 합계')}</p><p className="text-2xl font-black text-slate-800 mt-1">{eok(total)}</p><p className="text-[11px] text-slate-400 mt-1">{won(total)} · {rows.length.toLocaleString()}{t('건')}</p></div>
-            <div className={card}><p className="text-xs font-bold text-rose-600">🛠️ {t('서비스 매출')}</p><p className="text-2xl font-black text-rose-600 mt-1">{eok(svc)}</p><p className="text-[11px] text-slate-400 mt-1">{total ? `${((svc / total) * 100).toFixed(1)}% ${t('비중')}` : '-'}</p>{skd ? <p className="text-[11px] font-bold text-orange-700 mt-1">+ SKD {eok(skd)} → {t('합계')} {eok(svc + skd)}</p> : null}</div>
-            <div className={card}><p className="text-xs font-bold text-emerald-700">{t('국내')}</p><p className="text-2xl font-black text-emerald-700 mt-1">{eok(dom)}</p></div>
-            <div className={card}><p className="text-xs font-bold text-violet-700">{t('해외')}</p><p className="text-2xl font-black text-violet-700 mt-1">{eok(ovs)}</p></div>
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+            <div onClick={() => setRegion('all')} className={`${card} cursor-pointer hover:border-slate-400 ${region === 'all' ? 'ring-2 ring-slate-800' : ''}`}><p className="text-xs font-bold text-slate-500">{t('매출 합계')}</p><p className="text-2xl font-black text-slate-800 mt-1">{eok(baseTotal)}</p><p className="text-[11px] text-slate-400 mt-1">{won(baseTotal)} · {base.length.toLocaleString()}{t('건')}</p></div>
+            {([['국내', 'text-emerald-700'], ['해외', 'text-violet-700'], ['지사', 'text-sky-700'], ['SKD', 'text-orange-700'], ['서비스', 'text-rose-600']] as [SalesSeg, string][]).map(([k, c]) => {
+              const v = segAmt(k)
+              return (
+                <div key={k} onClick={() => setRegion(region === k ? 'all' : k)} className={`${card} cursor-pointer hover:border-slate-400 ${region === k ? 'ring-2 ring-slate-800' : ''}`}><p className={`text-xs font-bold ${c}`}>{k === '서비스' ? '🛠️ ' : ''}{t(k)}</p><p className={`text-2xl font-black mt-1 ${c}`}>{eok(v)}</p><p className="text-[11px] text-slate-400 mt-1">{baseTotal ? `${((v / baseTotal) * 100).toFixed(1)}% ${t('비중')}` : '-'}</p></div>
+              )
+            })}
           </div>
 
           {/* 월별 추이 */}
@@ -281,6 +290,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             <Table title={t('품목구분별')} data={group(l => l.item_type)} />
             <Table title={t('거래구분별')} data={group(l => l.trade_type)} />
+            <Table title={t('담당자별')} data={group(l => l.sales_rep ? `${l.sales_rep}${l.dept ? ` (${l.dept})` : ''}` : null, 15)} />
             <Table title={t('제품군별 (품목구분2)')} data={group(l => l.item_type2 === 'VENt' ? 'VENT' : l.item_type2)} />
             <Table title={t('모델별 (품목구분3)')} data={group(l => l.item_type3, 15)} />
             <Table title={t('국가별')} data={group(l => l.country, 15)} />

@@ -1,2 +1,2 @@
 // 화면 왼쪽 아래에 표시되는 버전 — 최신 화면인지 확인용 (배포할 때마다 갱신)
-export const APP_VERSION = '2026.12.02-16'
+export const APP_VERSION = '2026.12.02-18'
