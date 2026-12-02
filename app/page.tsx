@@ -1044,7 +1044,9 @@ const handleLogin = async (e: React.FormEvent) => {
       const summary = targets.slice(0, 30).map(c => `${c.case_number} · ${t(linkLabel(c))}`).join('\n') + (targets.length > 30 ? `\n… +${targets.length - 30}` : '')
       const q = decision === 'approved' ? t("건을 일괄 승인하시겠습니까? 승인 후에는 잠깁니다.") : t("건을 일괄 검토 완료 처리하시겠습니까?")
       const sub = toSubmit.length ? `\n(${t("상신 전 건")} ${toSubmit.length}${t("건은 상신과 동시에 결재됩니다.")})` : ''
-      if (!confirm(`${targets.length}${q}${sub}\n\n${summary}`)) return
+      const skipped = selectedCaseIds.length - targets.length
+      const skipNote = skipped > 0 ? `\n(${t("선택한 건 중 결재할 수 없는 건")} ${skipped}${t("건은 제외됩니다.")})` : ''
+      if (!confirm(`${targets.length}${q}${sub}${skipNote}\n\n${summary}`)) return
     } else {
       comment = prompt(`${targets.length}${t("건 일괄 반려 — 반려 사유를 입력하세요")}`)
       if (!comment || !comment.trim()) return
@@ -1461,7 +1463,14 @@ const handleLogin = async (e: React.FormEvent) => {
   const goService = (f: 'all' | 'none' | 'pending' | 'reviewed' | 'rejected' | 'approved' = 'all', st: 'all' | 'open' | 'closed' = 'all') => { setQaFilter(f); setStatusFilter(st); setCaseSearch(''); setActiveTab('service'); setSearchResult(null) }
 
   const exportServiceExcel = () => {
-    const ws = XLSX.utils.json_to_sheet(allServiceCases.map(c => {
+    // 체크한 건이 있으면 그것만, 없으면 지금 목록(필터 적용)을 받을지 물어봄
+    let rows = allServiceCases.filter(c => selectedCaseIds.includes(c.id))
+    if (rows.length === 0) {
+      if (visibleCases.length === 0) return alert(t("다운로드할 서비스 이력이 없습니다."))
+      if (!confirm(`${t("체크한 건이 없습니다.")}\n${t("지금 목록에 보이는")} ${visibleCases.length}${t("건을 모두 다운로드하시겠습니까?")}`)) return
+      rows = visibleCases
+    }
+    const ws = XLSX.utils.json_to_sheet(rows.map(c => {
       const causeLabel = CAUSE_CLASSIFICATIONS.find(x => x.code === c.cause_code)?.label || c.cause_code || '미분류'
       const actionLabel = ACTION_CLASSIFICATIONS.find(x => x.code === c.action_code)?.label || c.action_code || '미결정'
       return {
@@ -1499,7 +1508,7 @@ const handleLogin = async (e: React.FormEvent) => {
     }))
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, "Service_Records")
-    XLSX.writeFile(wb, `MEKICS_서비스현황_ISO심사용_${new Date().toISOString().slice(0,10)}.xlsx`)
+    XLSX.writeFile(wb, `[MEKICS] 서비스 이력_${new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })}.xlsx`)
   }
 
   if (!isMounted) return null
@@ -2360,7 +2369,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     </button>
                     <button onClick={exportServiceExcel} className="bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
                       
-                      {t("📄 ISO 심사용 엑셀 다운로드")}
+                      {t("📥 서비스 이력 엑셀")}{selectedCaseIds.length ? ` (${selectedCaseIds.length}${t("건")})` : ''}
                     </button>
                   </div>
                 </div>
@@ -2409,10 +2418,10 @@ const handleLogin = async (e: React.FormEvent) => {
                 <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[calc(100vh-300px)] min-h-[400px] overflow-y-auto">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
-                      <tr>{isQaApprover && (() => {
-                        const pendingVisible = visibleCases.filter(c => canBulkSelect(c.qa_status, c.status)).map(c => c.id)
-                        const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
-                        return <th className="p-4"><input type="checkbox" title={t("결재 가능한 건 전체 선택 (결재 대기 + 상신 전)")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
+                      <tr>{(() => {
+                        const ids = visibleCases.map(c => c.id)
+                        const allOn = ids.length > 0 && ids.every(id => selectedCaseIds.includes(id))
+                        return <th className="p-4"><input type="checkbox" title={t("목록 전체 선택 (엑셀 다운로드 / 일괄 결재)")} disabled={ids.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : ids)} /></th>
                       })()}<th className="p-4 cursor-pointer select-none hover:text-blue-700" onClick={() => setCaseSortAsc(v => !v)} title={t("클릭하여 정렬 순서 변경")}>{t("접수일")} {caseSortAsc ? '▲' : '▼'}</th><th className="p-4">{t("구분")}</th><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("대리점 / 병원")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("처리일")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
                     </thead>
                     <tbody>
@@ -2421,10 +2430,8 @@ const handleLogin = async (e: React.FormEvent) => {
                         const actionLabel = ACTION_CLASSIFICATIONS.find(x => x.code === sc.action_code)?.label || sc.action_code || '미결정'
                         return (
                           <tr key={sc.id} className="border-b border-slate-100 hover:bg-rose-50 transition">
-                            {isQaApprover && (
-                              <td className="p-4"><input type="checkbox" disabled={!canBulkSelect(sc.qa_status, sc.status)} checked={selectedCaseIds.includes(sc.id)}
-                                onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
-                            )}
+                            <td className="p-4"><input type="checkbox" checked={selectedCaseIds.includes(sc.id)}
+                              onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
                             <td className="p-4 font-mono font-bold text-slate-800">{caseDate(sc) || '-'}</td>
                             <td className="p-4">{(() => { const rg = regionOf(sc); return rg ? <span className={`px-2 py-0.5 rounded text-xs font-bold ${rg === 'domestic' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t(REGION_KO[rg])}</span> : <span className="text-slate-400">-</span> })()}</td>
                             <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}{commentCounts[sc.id] ? <span className="ml-1.5 text-[11px] font-sans font-bold text-slate-500 no-underline" title={t("댓글")}>💬{commentCounts[sc.id]}</span> : null}</td>

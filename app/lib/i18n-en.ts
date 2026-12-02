@@ -821,4 +821,12 @@ export const en: Record<string, string> = {
   '접수 (처리 전)': 'Received (not processed)',
   "처리완료되지 않은 건은 결재할 수 없습니다. 먼저 처리 결과를 입력하고 '수리 완료로 저장'을 해 주세요.": 'Cases not completed cannot be approved. Enter the repair result and save as completed first.',
   '접수 상태(처리완료 전)인 건은 결재할 수 없습니다.': "Cases still in 'Received' status cannot be approved.",
+  '목록 전체 선택 (엑셀 다운로드 / 일괄 결재)': 'Select all in list (Excel / bulk approval)',
+  '선택한 건 중 결재할 수 없는 건': 'Selected cases that cannot be approved:',
+  '건은 제외됩니다.': ' will be skipped.',
+  '다운로드할 서비스 이력이 없습니다.': 'No service cases to download.',
+  '체크한 건이 없습니다.': 'No cases are checked.',
+  '지금 목록에 보이는': 'Download all',
+  '건을 모두 다운로드하시겠습니까?': ' cases shown in the list?',
+  '📥 서비스 이력 엑셀': '📥 Export to Excel',
 }
