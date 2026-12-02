@@ -54,7 +54,7 @@ const toMonth = (v: any, date: string | null): string | null => {
 const eok = (n: number) => `${(n / 1e8).toFixed(2)}억`
 const won = (n: number) => `₩${Math.round(n).toLocaleString()}`
 
-export function SalesAnalysisTab({ dealers, canUpload }: { dealers: Record<string, string>; canUpload?: boolean }) {
+export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: Record<string, string>; canUpload?: boolean; onUploaded?: () => void | Promise<void> }) {
   const { t } = useLang()
   const [lines, setLines] = useState<Line[]>([])
   const [map, setMap] = useState<Record<string, string | null>>({})
@@ -151,12 +151,18 @@ export function SalesAnalysisTab({ dealers, canUpload }: { dealers: Record<strin
       }) || wb.SheetNames[0]]
       const raw = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: null })
       const batch = `${file.name} · ${new Date().toISOString()}`
-      const parsed: Line[] = raw.map(r => {
+      const parsed: Line[] = raw.map(r0 => {
+        // 머리글 앞뒤 공백 제거 (예: ' 지역 ' → '지역')
+        const r: Record<string, any> = {}
+        for (const [k, v] of Object.entries(r0)) r[String(k).replace(/\s+/g, '')] = v
         const o: any = {}
-        for (const [h, col] of Object.entries(HEADER_MAP)) o[col] = r[h]
+        for (const [h, col] of Object.entries(HEADER_MAP)) o[col] = r[h.replace(/\s+/g, '')]
         const date = toDate(o.sales_date)
+        const y = int(o.year), mo = int(o.month)
+        // 매출월이 비어 있으면 년 + 월로 채움 (예: 2026년 11월 → 2026.11)
+        const sm = toMonth(o.sales_month, date) || (y && mo ? `${y}.${String(mo).padStart(2, '0')}` : null)
         return {
-          year: int(o.year), quarter: txt(o.quarter), month: int(o.month), sales_month: toMonth(o.sales_month, date), sales_date: date,
+          year: y, quarter: txt(o.quarter), month: mo, sales_month: sm, sales_date: date,
           continent: txt(o.continent), country: txt(o.country), customer_name: txt(o.customer_name), item_code: txt(o.item_code), item_name: txt(o.item_name),
           spec: txt(o.spec), qty: num(o.qty), currency: txt(o.currency), fx_rate: num(o.fx_rate), unit_price: num(o.unit_price), amount_fx: num(o.amount_fx),
           amount_krw: num(o.amount_krw), sales_rep: txt(o.sales_rep), dept: txt(o.dept), region: txt(o.region), cat_l: txt(o.cat_l), cat_m: txt(o.cat_m),
@@ -178,6 +184,7 @@ export function SalesAnalysisTab({ dealers, canUpload }: { dealers: Record<strin
       alert(`${t('업로드 완료')}: ${parsed.length.toLocaleString()}${t('건')}`)
       setFrom(''); setTo('')
       await load()
+      if (onUploaded) await onUploaded()
     } catch (err: any) {
       alert(`${t('업로드 실패')}: ${err.message}`)
     }

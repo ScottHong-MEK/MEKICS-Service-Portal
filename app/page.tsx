@@ -240,6 +240,15 @@ export default function Dashboard() {
   const [equipments, setEquipments] = useState<any[]>([])
   const [allServiceCases, setAllServiceCases] = useState<any[]>([])
   const [salesRecords, setSalesRecords] = useState<any[]>([])
+  const [mktLines, setMktLines] = useState<any[]>([])   // 마케팅팀 매출 DB (sales_lines) — 대시보드 서비스 매출용
+  // 매출 DB 다시 읽기 (처음 로딩 + 매출 엑셀 업로드 직후 → 종합 대시보드에 바로 반영)
+  const reloadMktLines = async () => {
+    try {
+      const ml = await fetchAll((f, t) => supabase.from('sales_lines').select('sales_date, sales_month, customer_name, item_name, item_code, item_type, region, amount_krw').order('id').range(f, t))
+      setMktLines(ml)
+    } catch { /* 매출 DB 미업로드 시 무시 */ }
+  }
+  const [salesView, setSalesView] = useState<'analysis' | 'records'>('analysis')   // 매출 분석 / 시리얼별 판매 내역
   const [loading, setLoading] = useState(true)
 
   const [attachedFiles, setAttachedFiles] = useState<File[]>([])
@@ -568,6 +577,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
       const salesData = await fetchAll((f, t) => supabase.from('sales_records').select('*').order('sales_date', { ascending: false }).order('id').range(f, t))
       setSalesRecords(salesData)
+      await reloadMktLines()
     } catch (err: any) {
       alert(`데이터 조회 실패: ${err.message}`)
     }
@@ -1376,11 +1386,15 @@ const handleLogin = async (e: React.FormEvent) => {
   const maxVal = Math.max(...reportData.map(d => Math.max(d.target, d.actual))) * 1.2
 
   // --- 서비스 파트 통계 및 탭 가공 ---
-  const serviceSales = salesRecords.filter(s => {
-    const isService = s.item_type === '서비스'
-    const isCurrentYear = s.sales_date ? s.sales_date.startsWith(currentYear) : true
-    return isService && isCurrentYear
-  })
+  // 서비스 매출: 마케팅팀 매출 DB(품목구분 = Service)가 있으면 그것을, 없으면 예전 매출 데이터를 사용
+  const serviceSales = mktLines.length
+    ? mktLines.filter(l => l.item_type === 'Service' && String(l.sales_month || '').startsWith(String(currentYear)))
+        .map(l => ({ ...l, amount: Number(l.amount_krw) || 0, market_type: l.region, item_type: '서비스', serial_number: '' }))
+    : salesRecords.filter(s => {
+        const isService = s.item_type === '서비스'
+        const isCurrentYear = s.sales_date ? s.sales_date.startsWith(currentYear) : true
+        return isService && isCurrentYear
+      })
   const totalServiceSalesAmt = serviceSales.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0)
 
   const partsMap: Record<string, number> = {}
@@ -1584,7 +1598,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', analysis: '💹 매출 분석', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출 분석', analysis: '💰 매출 분석', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
   }
 
   return (
@@ -1624,8 +1638,7 @@ const handleLogin = async (e: React.FormEvent) => {
         <nav className="flex-1 px-4 space-y-2">
           {!isDealer && (<button onClick={() => { setActiveTab('home'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'home' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📊 종합 대시보드")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>)}
-          {!isDealer && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출이력조회")}</button>)}
-          {!isDealer && (<button onClick={() => { setActiveTab('analysis'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'analysis' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💹 매출 분석")}</button>)}
+          {!isDealer && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출 분석")}</button>)}
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
           {!isDealer && (<button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
@@ -1849,7 +1862,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         <div key={idx} className="flex justify-between items-center text-sm border-b border-slate-50 pb-2">
                           <span 
                             onClick={() => {
-                              const records = salesRecords.filter(s => s.customer_name === agency && (s.sales_date || '').startsWith(currentYear))
+                              const records = serviceSales.filter(s => s.customer_name === agency && (s.sales_date || s.sales_month || '').startsWith(currentYear))
                               setAgencyModal({ name: agency, records })
                             }}
                             className="font-medium text-slate-700 truncate pr-2 cursor-pointer hover:text-blue-600 hover:underline flex items-center gap-1"
@@ -2223,7 +2236,18 @@ const handleLogin = async (e: React.FormEvent) => {
 
           {/* 매출이력조회 */}
           {activeTab === 'sales' && (
+            <div className="flex gap-2 mb-4 animate-fade-in">
+              {([['analysis', '💹 매출 분석'], ['records', '🔎 시리얼별 판매 내역']] as const).map(([k, label]) => (
+                <button key={k} onClick={() => setSalesView(k)} className={`px-4 py-2 rounded-xl text-sm font-bold border transition ${salesView === k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>{t(label)}</button>
+              ))}
+            </div>
+          )}
+          {activeTab === 'sales' && salesView === 'analysis' && (
+            <SalesAnalysisTab dealers={dealers} canUpload={myRole === 'hq_admin'} onUploaded={reloadMktLines} />
+          )}
+          {activeTab === 'sales' && salesView === 'records' && (
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 animate-fade-in space-y-6">
+              <p className="text-xs text-slate-500 -mb-2">{t("예전 매출 데이터(판매 시리얼 포함) 조회 화면입니다. 매출 금액 분석은 '매출 분석'에서 보세요.")}</p>
               <div className="flex justify-between items-center">
                 <div className="flex items-center gap-3">
                   <h3 className="text-xl font-black text-slate-800">{t("전체 매출 전표 내역")}</h3>
@@ -2346,10 +2370,6 @@ const handleLogin = async (e: React.FormEvent) => {
           {activeTab === 'install' && (
             <InstallationsTab dealers={dealers} myName={myName} isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames}
               reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
-          )}
-
-          {activeTab === 'analysis' && (
-            <SalesAnalysisTab dealers={dealers} canUpload={myRole === 'hq_admin'} />
           )}
 
           {activeTab === 'dealers' && (

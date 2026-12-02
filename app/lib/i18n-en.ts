@@ -857,4 +857,7 @@ export const en: Record<string, string> = {
   '업로드 실패': 'Upload failed',
   '같은 매출월의 기존 데이터는 이 파일로 교체됩니다. 올리시겠습니까?': 'Existing data for the same months will be replaced by this file. Upload?',
   "올릴 데이터가 없습니다. 'DB' 시트와 머리글(거래처명, 매출월, 매출액(원화) 등)을 확인해 주세요.": "No data to upload. Check the 'DB' sheet and its headers.",
+  '💰 매출 분석': '💰 Sales Analysis',
+  '🔎 시리얼별 판매 내역': '🔎 Sales by serial',
+  "예전 매출 데이터(판매 시리얼 포함) 조회 화면입니다. 매출 금액 분석은 '매출 분석'에서 보세요.": "Legacy sales records (with serial numbers). Use 'Sales Analysis' for revenue analysis.",
 }
