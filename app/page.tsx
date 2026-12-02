@@ -308,13 +308,14 @@ export default function Dashboard() {
   const [myDept, setMyDept] = useState('')
   const [mrDoc, setMrDoc] = useState<LinkedDoc | null>(null)   // 📝 MR 웹 양식
   const isDealer = !!myRole && myRole.startsWith('dealer_')   // 대리점 계정: 서비스 / 워런티 / 다운로드만
-  const isQaApprover = myLevel === 'review' || myLevel === 'final'   // 결재 권한 (관리자 설정에서 계정별 지정)
-  const isFinalApprover = myLevel === 'final'                        // 최종 승인 (그룹장 / 팀장)
+  // 관리자(hq_admin)는 마스터 권한: 최종 승인권자와 같게
+  const isQaApprover = myLevel === 'review' || myLevel === 'final' || myRole === 'hq_admin'   // 결재 권한 (관리자 설정에서 계정별 지정)
+  const isFinalApprover = myLevel === 'final' || myRole === 'hq_admin'                        // 최종 승인 (그룹장 / 팀장 / 관리자)
   // 결재 가능한 상태: 팀원 = 결재 대기, 그룹장/팀장 = 결재 대기 + 검토 완료
   const canActOn = (st?: string) => st === 'pending' || (isFinalApprover && st === 'reviewed')
   // 일괄 결재 체크 가능: 결재 대기 + 아직 상신 전(미상신/반려) — 상신 전 건은 결재권자가 상신과 동시에 결재
   // 결재는 처리완료(Closed) 건만 — 접수 상태는 체크 불가
-  const canBulkSelect = (st?: string, status?: string) => status === 'Closed' && (canActOn(st) || !st || st === 'none' || st === 'rejected')
+  const canBulkSelect = (st?: string, status?: string) => (status === 'Closed' || myRole === 'hq_admin') && (canActOn(st) || !st || st === 'none' || st === 'rejected')
   // 레포트 서명란 (이름 / 직책 / 서명 이미지)
   const [sigCards, setSigCards] = useState<Record<string, { full_name: string; name_en?: string | null; position: string | null; signature: string | null }>>({})
   const [reportWide, setReportWide] = useState(false)
@@ -955,7 +956,7 @@ const handleLogin = async (e: React.FormEvent) => {
   // ✅ 품질보증그룹 결재: 승인 / 반려 / 승인 취소(재검토)
   const handleQaDecision = async (decision: 'reviewed' | 'approved' | 'rejected' | 'pending') => {
     if (!reportModalCase || !isQaApprover) return
-    if (decision !== 'rejected' && reportModalCase.status !== 'Closed') return alert(t("처리완료되지 않은 건은 결재할 수 없습니다. 먼저 처리 결과를 입력하고 '수리 완료로 저장'을 해 주세요."))
+    if ((decision === 'reviewed' || decision === 'approved') && reportModalCase.status !== 'Closed' && myRole !== 'hq_admin') return alert(t("처리완료되지 않은 건은 결재할 수 없습니다. 먼저 처리 결과를 입력하고 '수리 완료로 저장'을 해 주세요."))
     if ((decision === 'approved' || decision === 'pending') && !isFinalApprover) return alert(t("최종 승인은 그룹장/팀장(최종 승인 권한)만 할 수 있습니다."))
     if (isDirty) return alert(t("저장되지 않은 변경 내용이 있습니다. 먼저 저장한 뒤 결재해 주세요."))
     let comment = qaForm.qa_comment.trim()
