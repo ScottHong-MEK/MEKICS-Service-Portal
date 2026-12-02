@@ -789,4 +789,10 @@ export const en: Record<string, string> = {
   '🗑 거래처 삭제': '🗑 Delete distributor',
   '기간 초기화': 'Clear dates',
   '클릭하여 정렬 순서 변경': 'Click to change sort order',
+  '접수 내용': 'Request details',
+  '수리 결과': 'Repair result',
+  '국내/해외': 'Domestic/Overseas',
+  '국내 / 해외 구분': 'Domestic / Overseas',
+  '출고처 정보로 자동 선택되며, 바꿀 수 있습니다.': 'Auto-selected from the shipping record; you can change it.',
+  '국내 / 해외 구분을 선택해 주세요.': 'Please select Domestic or Overseas.',
 }
