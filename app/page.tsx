@@ -14,6 +14,7 @@ import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { DealersTab, DealerPicker } from './components/Dealers'
+import { SalesAnalysisTab } from './components/SalesAnalysis'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -232,7 +233,7 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'service' | 'links' | 'install' | 'dealers' | 'warranty' | 'downloads'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'analysis' | 'service' | 'links' | 'install' | 'dealers' | 'warranty' | 'downloads'>('home')
   const [installEditor, setInstallEditor] = useState<{ initial?: Installation | null; sn?: string } | null>(null)
   const [installReload, setInstallReload] = useState(0)
 
@@ -834,7 +835,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
   // 대리점 계정이 본사 전용 화면에 있으면 서비스 현황으로
   useEffect(() => {
-    if (isDealer && ['home', 'production', 'sales', 'links', 'install', 'dealers'].includes(activeTab)) setActiveTab('service')
+    if (isDealer && ['home', 'production', 'sales', 'analysis', 'links', 'install', 'dealers'].includes(activeTab)) setActiveTab('service')
   }, [isDealer, activeTab])
 
   // 🔎 서비스 목록: QA 결재 필터 + 검색어
@@ -1583,7 +1584,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출이력조회', analysis: '💹 매출 분석', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터'
   }
 
   return (
@@ -1624,6 +1625,7 @@ const handleLogin = async (e: React.FormEvent) => {
           {!isDealer && (<button onClick={() => { setActiveTab('home'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'home' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📊 종합 대시보드")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출이력조회")}</button>)}
+          {!isDealer && (<button onClick={() => { setActiveTab('analysis'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'analysis' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💹 매출 분석")}</button>)}
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
           {!isDealer && (<button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
@@ -2344,6 +2346,10 @@ const handleLogin = async (e: React.FormEvent) => {
           {activeTab === 'install' && (
             <InstallationsTab dealers={dealers} myName={myName} isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames}
               reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
+          )}
+
+          {activeTab === 'analysis' && (
+            <SalesAnalysisTab dealers={dealers} canUpload={myRole === 'hq_admin'} />
           )}
 
           {activeTab === 'dealers' && (

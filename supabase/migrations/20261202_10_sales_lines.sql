@@ -1,0 +1,6 @@
+-- 2026-12-02 매출 분석: 마케팅팀 매출 DB + 거래처명 매칭표 (Supabase에 적용 완료, 기록용)
+-- sales_customer_map(sales_name pk, dealer_code fk, confirmed, note, updated_at) — RLS: is_hq()
+-- sales_lines(year, quarter, month, sales_month, sales_date, continent, country, customer_name, item_code, item_name, spec, qty,
+--   currency, fx_rate, unit_price, amount_fx, amount_krw, sales_rep, dept, region, cat_l, cat_m, cat_s, trade_type,
+--   item_type, item_type2, item_type3, batch) — RLS: is_hq()
+-- OMEGA K코드 거래처 추가: K00003 (주)이지메디컴, K00007 주식회사 보템, K01541 티지트레이드, K90122 주식회사 파인브래스
