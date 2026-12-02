@@ -16,6 +16,7 @@ export type Dealer = {
   code: string; name: string; country: string | null; is_active: boolean
   region: 'domestic' | 'overseas' | null; grade: DealerGrade | null
   address: string | null; note: string | null; updated_at?: string | null
+  handled_models?: string[] | null
 }
 export type DealerContact = {
   id?: string; dealer_code: string; name: string; position: string | null
@@ -30,8 +31,11 @@ const GRADE_CLS: Record<DealerGrade, string> = {
   partner: 'bg-amber-50 text-amber-700 border-amber-200',
 }
 const REGION_LABEL = { domestic: '국내', overseas: '해외' } as const
+export const HQ_CODE = 'HQ'   // 본사 직접 서비스
+// 취급 장비 (거래처별 복수 선택)
+export const HANDLED_MODELS = ['HFT700', 'HFT750', 'HFT751', 'MV2000 EVO5', 'MTV1000', 'MV50', 'MH100']
 
-const emptyDealer = (): Dealer => ({ code: '', name: '', country: '', is_active: true, region: 'overseas', grade: null, address: '', note: '' })
+const emptyDealer = (): Dealer => ({ code: '', name: '', country: '', is_active: true, region: 'overseas', grade: null, address: '', note: '', handled_models: [] })
 const emptyContact = (code: string): DealerContact => ({ dealer_code: code, name: '', position: '', phone: '', email: '', is_primary: false, note: '' })
 
 export function GradeBadge({ grade }: { grade: DealerGrade | null }) {
@@ -76,6 +80,60 @@ export function CountryInput({ value, onChange, className = '' }: { value: strin
   )
 }
 
+// 🏢 대리점 선택: 코드나 이름 일부를 치면 아래에서 찾아 고름 (값은 거래처 코드)
+export function DealerPicker({ dealers, value, onChange, className = '', placeholder }: {
+  dealers: Record<string, string>; value: string; onChange: (code: string) => void; className?: string; placeholder?: string
+}) {
+  const { t } = useLang()
+  const label = (c: string) => c ? `${dealers[c] || ''} (${c})` : ''
+  const [text, setText] = useState(label(value))
+  const [open, setOpen] = useState(false)
+  const [hi, setHi] = useState(0)
+  useEffect(() => { setText(label(value)) }, [value, dealers])   // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useMemo(() => {
+    const k = text.trim().toLowerCase()
+    // 본사(HQ)는 항상 맨 위에 고정
+    const all = Object.entries(dealers).sort((a, b) => (a[0] === HQ_CODE ? -1 : b[0] === HQ_CODE ? 1 : 0))
+    if (!k || k === label(value).toLowerCase()) return all.slice(0, 15)
+    const starts: [string, string][] = [], incl: [string, string][] = []
+    for (const e of all) {
+      const [c, n] = [e[0].toLowerCase(), (e[1] || '').toLowerCase()]
+      if (c.startsWith(k) || n.startsWith(k)) starts.push(e)
+      else if (c.includes(k) || n.includes(k)) incl.push(e)
+    }
+    const hq = all.filter(e => e[0] === HQ_CODE && !starts.includes(e) && !incl.includes(e))
+    return [...hq, ...starts, ...incl].slice(0, 15)
+  }, [text, dealers, value])   // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = (c: string) => { onChange(c); setText(label(c)); setOpen(false) }
+  return (
+    <div className="relative">
+      <input value={text} placeholder={placeholder || t('대리점명 또는 코드 검색')}
+        onChange={e => { setText(e.target.value); setOpen(true); setHi(0); if (!e.target.value) onChange('') }}
+        onFocus={e => { setOpen(true); e.target.select() }}
+        onBlur={() => setTimeout(() => { setOpen(false); setText(label(value)) }, 150)}
+        onKeyDown={e => {
+          if (!open || list.length === 0) return
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(h + 1, list.length - 1)) }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)) }
+          else if (e.key === 'Enter') { e.preventDefault(); pick(list[hi][0]) }
+          else if (e.key === 'Escape') setOpen(false)
+        }}
+        className={className} autoComplete="off" />
+      {open && list.length > 0 && (
+        <ul className="absolute z-50 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg text-sm">
+          {list.map(([c, n], i) => (
+            <li key={c} onMouseDown={e => { e.preventDefault(); pick(c) }} onMouseEnter={() => setHi(i)}
+              className={`px-3 py-2 cursor-pointer flex justify-between gap-2 ${i === hi ? 'bg-blue-50 text-blue-800' : 'text-slate-700'}`}>
+              <span className={`font-bold truncate ${c === HQ_CODE ? 'text-blue-700' : ''}`}>{c === HQ_CODE ? '🏢 ' : ''}{n}</span>
+              <span className="text-xs text-slate-400 font-mono shrink-0">{c}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChanged?: () => void }) {
   const { t, lang } = useLang()
   const [rows, setRows] = useState<Dealer[]>([])
@@ -85,6 +143,7 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
   const [region, setRegion] = useState<'all' | 'domestic' | 'overseas'>('all')
   const [grade, setGrade] = useState<'all' | DealerGrade | 'none'>('all')
   const [showInactive, setShowInactive] = useState(false)
+  const [model, setModel] = useState('all')
   const [editor, setEditor] = useState<{ dealer: Dealer; isNew: boolean } | null>(null)
 
   const load = async () => {
@@ -112,17 +171,18 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
 
   const list = useMemo(() => {
     const k = q.trim().toLowerCase()
-    return rows.filter(r => {
+    return [...rows].sort((a, b) => (a.code === HQ_CODE ? -1 : b.code === HQ_CODE ? 1 : 0)).filter(r => {
       if (!showInactive && !r.is_active) return false
       if (region !== 'all' && r.region !== region) return false
       if (grade === 'none' && r.grade) return false
       if (grade !== 'all' && grade !== 'none' && r.grade !== grade) return false
+      if (model !== 'all' && !(r.handled_models || []).includes(model)) return false
       if (!k) return true
       const cs = byDealer[r.code] || []
       return [r.code, r.name, r.country, countryLabel(r.country, 'en'), r.address, r.note, ...cs.flatMap(c => [c.name, c.email, c.phone])]
         .some(v => String(v || '').toLowerCase().includes(k))
     })
-  }, [rows, q, region, grade, showInactive, byDealer])
+  }, [rows, q, region, grade, model, showInactive, byDealer])
 
   const count = (f: (r: Dealer) => boolean) => rows.filter(r => (showInactive || r.is_active) && f(r)).length
   const chip = (on: boolean) => `px-3 py-1.5 rounded-lg border transition ${on ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`
@@ -158,6 +218,11 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
         <div className="flex flex-wrap items-center gap-3 mb-4 text-xs font-bold">
           <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('🔎 코드 / 거래처명 / 국가 / 담당자 / 이메일 검색')}
             className="border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-normal w-80 focus:border-blue-400 outline-none" />
+          <span className="text-slate-500">{t('취급 장비')}:</span>
+          <select value={model} onChange={e => setModel(e.target.value)} className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs">
+            <option value="all">{t('전체')}</option>
+            {HANDLED_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
           <label className="flex items-center gap-1.5 text-slate-600 cursor-pointer">
             <input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /> {t('사용 안 함 거래처도 보기')}
           </label>
@@ -168,15 +233,15 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
             <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
               <tr>
                 <th className="p-3">{t('거래처 코드')}</th><th className="p-3">{t('거래처명')}</th><th className="p-3">{t('구분')}</th>
-                <th className="p-3">{t('국가')}</th><th className="p-3">{t('대리점 등급')}</th><th className="p-3">{t('대표 담당자')}</th>
+                <th className="p-3">{t('국가')}</th><th className="p-3">{t('대리점 등급')}</th><th className="p-3">{t('취급 장비')}</th><th className="p-3">{t('대표 담당자')}</th>
                 <th className="p-3">{t('연락처')}</th><th className="p-3">{t('이메일')}</th><th className="p-3">{t('담당자 수')}</th><th className="p-3">{t('상태')}</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={10} className="p-8 text-center text-slate-400">{t('불러오는 중...')}</td></tr>
+                <tr><td colSpan={11} className="p-8 text-center text-slate-400">{t('불러오는 중...')}</td></tr>
               ) : list.length === 0 ? (
-                <tr><td colSpan={10} className="p-8 text-center text-slate-400">{t('데이터가 없습니다.')}</td></tr>
+                <tr><td colSpan={11} className="p-8 text-center text-slate-400">{t('데이터가 없습니다.')}</td></tr>
               ) : list.map(r => {
                 const cs = byDealer[r.code] || []
                 const main = cs.find(c => c.is_primary) || cs[0]
@@ -187,6 +252,7 @@ export function DealersTab({ isAdmin, onChanged }: { isAdmin?: boolean; onChange
                     <td className="p-3">{r.region ? <span className={`px-2 py-0.5 rounded text-xs font-bold ${r.region === 'domestic' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t(REGION_LABEL[r.region])}</span> : '-'}</td>
                     <td className="p-3 text-slate-600">{countryLabel(r.country, lang) || '-'}</td>
                     <td className="p-3"><GradeBadge grade={r.grade} /></td>
+                    <td className="p-3"><div className="flex flex-wrap gap-1 max-w-[260px]">{(r.handled_models || []).length ? (r.handled_models || []).map(m => <span key={m} className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600">{m}</span>) : <span className="text-slate-400 text-xs">-</span>}</div></td>
                     <td className="p-3 text-slate-800">{main ? <>{main.name}{main.position ? <span className="text-xs text-slate-400 ml-1">({main.position})</span> : null}</> : <span className="text-slate-400">-</span>}</td>
                     <td className="p-3 font-mono text-slate-600">{main?.phone || '-'}</td>
                     <td className="p-3 text-slate-600">{main?.email ? <a href={`mailto:${main.email}`} onClick={e => e.stopPropagation()} className="text-blue-600 hover:underline">{main.email}</a> : '-'}</td>
@@ -245,6 +311,7 @@ function DealerEditorModal({ initial, isNew, isAdmin, existingCodes, initialCont
     const row = {
       code, name: d.name.trim(), country: d.country?.trim() || null, is_active: d.is_active,
       region: d.region, grade: d.grade || null, address: d.address?.trim() || null, note: d.note?.trim() || null,
+      handled_models: HANDLED_MODELS.filter(m => (d.handled_models || []).includes(m)),
       updated_at: new Date().toISOString(),
     }
     const res = isNew
@@ -330,6 +397,20 @@ function DealerEditorModal({ initial, isNew, isAdmin, existingCodes, initialCont
               <option value="1">{t('사용')}</option>
               <option value="0">{t('사용 안 함')}</option>
             </select>
+          </div>
+          <div className="col-span-2 md:col-span-4">
+            <label className={lbl}>{t('취급 장비')} <span className="font-normal text-slate-400">({t('여러 개 선택 가능')})</span></label>
+            <div className="flex flex-wrap gap-2">
+              {HANDLED_MODELS.map(m => {
+                const on = (d.handled_models || []).includes(m)
+                return (
+                  <button key={m} type="button" onClick={() => setF('handled_models', on ? (d.handled_models || []).filter(x => x !== m) : [...(d.handled_models || []), m])}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}>
+                    {on ? '✓ ' : ''}{m}
+                  </button>
+                )
+              })}
+            </div>
           </div>
           <div className="col-span-2 md:col-span-4">
             <label className={lbl}>{t('주소')}</label>
