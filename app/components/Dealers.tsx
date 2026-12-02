@@ -33,7 +33,8 @@ const GRADE_CLS: Record<DealerGrade, string> = {
 const REGION_LABEL = { domestic: '국내', overseas: '해외' } as const
 export const HQ_CODE = 'HQ'   // 본사 직접 서비스
 // 취급 장비 (거래처별 복수 선택)
-export const HANDLED_MODELS = ['HFT700', 'HFT750', 'HFT751', 'MV2000 EVO5', 'MTV1000', 'MV50', 'MH100']
+// 취급 장비 — 앞: 호흡기·HFT, 뒤: 환자감시장치 등 (OMEGA 제품구분 기준)
+export const HANDLED_MODELS = ['HFT700', 'HFT750', 'HFT751', 'MV2000 EVO5', 'MTV1000', 'MV50', 'MH100', 'LF100', 'MNC100', 'MP10', 'MP12', 'MP110P', 'MP800', 'MP1000 NT Plus']
 
 const emptyDealer = (): Dealer => ({ code: '', name: '', country: '', is_active: true, region: 'overseas', grade: null, address: '', note: '', handled_models: [] })
 const emptyContact = (code: string): DealerContact => ({ dealer_code: code, name: '', position: '', phone: '', email: '', is_primary: false, note: '' })

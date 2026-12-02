@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useLang } from '@/app/lib/i18n';
 import { supabase } from '@/app/lib/supabase';
+import { fetchAll } from '@/app/lib/fetchAll';
+import { DealerPicker } from '@/app/components/Dealers';
 import {
   getUserList,
   createUserAccount,
@@ -29,7 +31,9 @@ type Level = 'none' | 'review' | 'final';
 export default function AdminClient() {
   const { t } = useLang();
   const [users, setUsers] = useState<ManagedUser[]>([]);
-  const [dealers, setDealers] = useState<{ code: string; name: string }[]>([]);
+  const [dealers, setDealers] = useState<{ code: string; name: string; handled_models?: string[] | null }[]>([]);
+  const dealerMap: Record<string, string> = Object.fromEntries(dealers.filter(d => d.code !== 'HQ').map(d => [d.code, d.name]));
+  const hasModels = (code: string) => (dealers.find(d => d.code === code)?.handled_models || []).length > 0;
   const [listError, setListError] = useState('');
   const [listLoading, setListLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -56,7 +60,8 @@ export default function AdminClient() {
   };
 
   const loadDealers = async () => {
-    const { data } = await supabase.from('dealers').select('code, name').order('name');
+    // 1,000건 제한 → 끝까지 가져옴 (해외 대리점 누락 방지)
+    const data = await fetchAll<any>((f, to) => supabase.from('dealers').select('code, name, handled_models').order('name').range(f, to));
     setDealers(data || []);
   };
 
@@ -167,11 +172,15 @@ export default function AdminClient() {
             </div>
             <div>
               <label className="block text-slate-300 mb-1 font-semibold">{t("대리점")}</label>
-              <select value={form.dealer_code} disabled={!isDealerRole(form.role)}
-                onChange={e => setForm({ ...form, dealer_code: e.target.value })} className={`${input} disabled:opacity-40`}>
-                <option value="">{isDealerRole(form.role) ? t("선택하세요") : t("(본사 계정)")}</option>
-                {dealers.map(d => <option key={d.code} value={d.code}>{d.name} ({d.code})</option>)}
-              </select>
+              {isDealerRole(form.role) ? (
+                <DealerPicker dealers={dealerMap} value={form.dealer_code} onChange={code => setForm({ ...form, dealer_code: code })}
+                  className={input} placeholder={t("대리점 검색")} />
+              ) : (
+                <div className={`${input} opacity-40`}>{t("(본사 계정)")}</div>
+              )}
+              {isDealerRole(form.role) && form.dealer_code && !hasModels(form.dealer_code) && (
+                <p className="text-[11px] text-amber-300 mt-1">{t("⚠️ 이 대리점은 거래처 관리에 취급 장비가 선택되지 않아 로그인해도 장비가 보이지 않습니다.")}</p>
+              )}
             </div>
             <div className="flex items-end">
               <button type="submit" disabled={busy} className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl transition shadow">
@@ -236,10 +245,10 @@ export default function AdminClient() {
                       </td>
                       <td className="p-3 text-xs">
                         {isEditing ? (
-                          <select value={editing.dealer_code} disabled={!isDealerRole(editing.role)} onChange={e => setEditing({ ...editing, dealer_code: e.target.value })} className="bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-xs disabled:opacity-40 max-w-[220px]">
-                            <option value="">{isDealerRole(editing.role) ? t("선택") : '-'}</option>
-                            {dealers.map(d => <option key={d.code} value={d.code}>{d.name} ({d.code})</option>)}
-                          </select>
+                          isDealerRole(editing.role) ? (
+                            <DealerPicker dealers={dealerMap} value={editing.dealer_code} onChange={code => setEditing({ ...editing, dealer_code: code })}
+                              className="bg-slate-900 text-white border border-slate-600 rounded-lg px-2 py-1 text-xs w-[220px]" placeholder={t("대리점 검색")} />
+                          ) : <span className="text-slate-500">-</span>
                         ) : (
                           <span className="text-slate-300">{isDealerRole(u.role) ? dealerName(u.dealer_code) : '-'}</span>
                         )}
