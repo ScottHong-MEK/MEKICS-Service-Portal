@@ -862,4 +862,5 @@ export const en: Record<string, string> = {
   "예전 매출 데이터(판매 시리얼 포함) 조회 화면입니다. 매출 금액 분석은 '매출 분석'에서 보세요.": "Legacy sales records (with serial numbers). Use 'Sales Analysis' for revenue analysis.",
   '합계': 'Total',
   '담당자별': 'By sales rep',
+  '중국 철수 정리분 제외': 'Excl. China exit write-off',
 }

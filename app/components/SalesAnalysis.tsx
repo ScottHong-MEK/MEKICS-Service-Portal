@@ -30,6 +30,8 @@ const HEADER_MAP: Record<string, keyof Line> = {
 const ITEM_TYPES = ['Service', 'Product', 'Consumable', '3rd Part', 'Option', '기타']
 // 매출 구분 — 마케팅팀 엑셀의 '지역 / 거래구분 / 담당부서' 값 그대로 사용
 //  국내·해외 = 지역, 지사 = 거래구분 '지사-…', SKD = 거래구분 'SKD', 서비스 = 담당부서 '서비스' 중 SKD 제외 (보상판매 장비 포함)
+// 실적에서 빼는 건: 중국 사업 철수 정리분 (연태세종 반품 — 회사 결정으로 넘어온 마이너스). 데이터는 그대로 두고 집계에서만 제외
+export const isChinaExit = (l: { customer_name?: string | null }) => /^yantai sejong/i.test(String(l.customer_name || '').trim())
 export type SalesSeg = 'all' | '국내' | '해외' | '지사' | 'SKD' | '서비스'
 export const SALES_SEGS: SalesSeg[] = ['all', '국내', '해외', '지사', 'SKD', '서비스']
 export const inSeg = (l: { region?: string | null; trade_type?: string | null; dept?: string | null }, s: SalesSeg) =>
@@ -96,10 +98,13 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   useEffect(() => { if (months.length && !from) { setFrom(months[0]); setTo(months[months.length - 1]) } }, [months])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // base: 기간 + 품목구분만 적용 (카드용) / rows: 구분까지 적용 (그래프·표용)
+  const inPeriod = (l: Line) => { const m = l.sales_month || ''; return !((from && m < from) || (to && m > to)) }
+  const exitAmt = lines.filter(l => isChinaExit(l) && inPeriod(l)).reduce((a, l) => a + (Number(l.amount_krw) || 0), 0)
   const base = useMemo(() => lines.filter(l => {
     const m = l.sales_month || ''
     if (from && m < from) return false
     if (to && m > to) return false
+    if (isChinaExit(l)) return false
     if (types.length && !types.includes(l.item_type || '기타')) return false
     return true
   }), [lines, from, to, types])
@@ -261,7 +266,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
             {([['국내', 'text-emerald-700'], ['해외', 'text-violet-700'], ['지사', 'text-sky-700'], ['SKD', 'text-orange-700'], ['서비스', 'text-rose-600']] as [SalesSeg, string][]).map(([k, c]) => {
               const v = segAmt(k)
               return (
-                <div key={k} onClick={() => setRegion(region === k ? 'all' : k)} className={`${card} cursor-pointer hover:border-slate-400 ${region === k ? 'ring-2 ring-slate-800' : ''}`}><p className={`text-xs font-bold ${c}`}>{k === '서비스' ? '🛠️ ' : ''}{t(k)}</p><p className={`text-2xl font-black mt-1 ${c}`}>{eok(v)}</p><p className="text-[11px] text-slate-400 mt-1">{baseTotal ? `${((v / baseTotal) * 100).toFixed(1)}% ${t('비중')}` : '-'}</p></div>
+                <div key={k} onClick={() => setRegion(region === k ? 'all' : k)} className={`${card} cursor-pointer hover:border-slate-400 ${region === k ? 'ring-2 ring-slate-800' : ''}`}><p className={`text-xs font-bold ${c}`}>{k === '서비스' ? '🛠️ ' : ''}{t(k)}</p><p className={`text-2xl font-black mt-1 ${c}`}>{eok(v)}</p><p className="text-[11px] text-slate-400 mt-1">{baseTotal ? `${((v / baseTotal) * 100).toFixed(1)}% ${t('비중')}` : '-'}</p>{k === 'SKD' && exitAmt ? <p className="text-[10px] text-slate-400 mt-0.5" title="Yantai Sejong">{t('중국 철수 정리분 제외')} ({eok(exitAmt)})</p> : null}</div>
               )
             })}
           </div>
