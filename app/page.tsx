@@ -14,7 +14,7 @@ import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { DealersTab, DealerPicker } from './components/Dealers'
-import { SalesAnalysisTab, inSeg } from './components/SalesAnalysis'
+import { SalesAnalysisTab, inSeg, isChinaExit } from './components/SalesAnalysis'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
@@ -234,6 +234,8 @@ export default function Dashboard() {
   const [rememberMe, setRememberMe] = useState(false)
 
   const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'analysis' | 'service' | 'links' | 'install' | 'dealers' | 'warranty' | 'downloads'>('home')
+
+  const [navOpen, setNavOpen] = useState(false)   // 모바일: 왼쪽 메뉴 열기/닫기
   const [installEditor, setInstallEditor] = useState<{ initial?: Installation | null; sn?: string } | null>(null)
   const [installReload, setInstallReload] = useState(0)
 
@@ -1388,7 +1390,7 @@ const handleLogin = async (e: React.FormEvent) => {
   // --- 서비스 파트 통계 및 탭 가공 ---
   // 서비스 매출: 마케팅팀 매출 DB가 있으면 '담당부서 = 서비스, 거래구분 ≠ SKD'(매출 분석의 '서비스'와 같은 기준), 없으면 예전 매출 데이터
   const serviceSales = mktLines.length
-    ? mktLines.filter(l => inSeg(l, '서비스') && String(l.sales_month || '').startsWith(String(currentYear)))
+    ? mktLines.filter(l => inSeg(l, '서비스') && !isChinaExit(l) && String(l.sales_month || '').startsWith(String(currentYear)))
         .map(l => ({ ...l, amount: Number(l.amount_krw) || 0, market_type: l.region, item_type: '서비스', serial_number: '' }))
     : salesRecords.filter(s => {
         const isService = s.item_type === '서비스'
@@ -1605,7 +1607,9 @@ const handleLogin = async (e: React.FormEvent) => {
     <div className="flex min-h-screen bg-slate-50 text-slate-900 font-sans">
       
       {/* 1. 좌측 사이드바 (LNB) */}
-      <aside className="w-64 bg-[#0B1727] text-white fixed h-screen top-0 left-0 flex flex-col shadow-2xl z-50 print:hidden">
+      {/* 모바일: 메뉴 열렸을 때 뒤 배경 (누르면 닫힘) */}
+      {navOpen && <div onClick={() => setNavOpen(false)} className="fixed inset-0 bg-black/40 z-40 md:hidden print:hidden" />}
+      <aside className={`w-64 bg-[#0B1727] text-white fixed h-screen top-0 left-0 flex flex-col shadow-2xl z-50 print:hidden overflow-y-auto transition-transform duration-200 md:translate-x-0 ${navOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="p-6 pb-6">
           {/* MEKICS 로고 클릭 시 대시보드(Home)로 이동 */}
           <div 
@@ -1635,7 +1639,7 @@ const handleLogin = async (e: React.FormEvent) => {
           </div>
         </div>
 
-        <nav className="flex-1 px-4 space-y-2">
+        <nav className="flex-1 px-4 space-y-2" onClick={() => setNavOpen(false)}>
           {!isDealer && (<button onClick={() => { setActiveTab('home'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'home' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📊 종합 대시보드")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출 분석")}</button>)}
@@ -1651,12 +1655,13 @@ const handleLogin = async (e: React.FormEvent) => {
       </aside>
 
       {/* 2. 메인 콘텐츠 영역 */}
-      <div className="flex-1 min-w-0 ml-64 flex flex-col min-h-screen print:ml-0">
-        <header className="sticky top-0 z-40 bg-white border-b border-slate-200 px-8 py-5 flex justify-between items-center print:hidden shadow-sm">
-          <h2 className="text-xl font-black text-slate-800">{t(pageTitles[activeTab])}</h2>
+      <div className="flex-1 min-w-0 ml-0 md:ml-64 flex flex-col min-h-screen print:ml-0">
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 md:px-8 py-3 md:py-5 flex items-center gap-3 print:hidden shadow-sm">
+          <button onClick={() => setNavOpen(true)} className="md:hidden -ml-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-lg leading-none" aria-label="menu">☰</button>
+          <h2 className="text-base md:text-xl font-black text-slate-800 truncate">{t(pageTitles[activeTab])}</h2>
         </header>
 
-        <main className="flex-1 min-w-0 p-8 space-y-8 print:p-0">
+        <main className="flex-1 min-w-0 p-3 md:p-8 space-y-6 md:space-y-8 print:p-0">
           
           {/* 📊 홈 대시보드 - 서비스 / QA 결재 / 장비 현황 */}
           {activeTab === 'home' && (

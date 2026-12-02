@@ -12,17 +12,17 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* 다크모드 자동 전환 끔 — 휴대폰이 다크모드면 글자가 흰색으로 바뀌어 흰 배경에서 안 보이던 문제 */
+:root { color-scheme: light; }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+  -webkit-text-size-adjust: 100%;   /* 아이폰 가로 전환 시 글자 크기 자동 확대 방지 */
+  text-size-adjust: 100%;
+  word-break: keep-all;             /* 한글이 글자 단위로 끊기지 않게 (단어 단위 줄바꿈) */
+  overflow-wrap: break-word;        /* 너무 긴 영문·시리얼은 칸 안에서 줄바꿈 */
 }
 
 /* 📝 MR 양식 인쇄: MR 창만 A4로 출력 */
