@@ -41,10 +41,10 @@ const linkMissingRef = (l: LinkFields) => (l.link_complaint && !l.complaint_ref.
 // 📝 수정 이력에 보여줄 항목 이름
 const FIELD_LABELS: Record<string, string> = {
   hospital_name: '병원/대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
-  symptom: '증상', problem_description: '문제 상세', priority: '우선순위', remark: '비고', status: '상태',
+  symptom: '증상', problem_description: '접수 내용', priority: '우선순위', remark: '비고', status: '상태',
   classification: '워런티 구분', cause_code: '대표증상원인', action_code: '대표처리구분',
-  cause_analysis: '원인 분석', repair_info: '수리 내용', repair_period: '수리 기간', repair_cost: '수리비',
-  reviewer: '검토자', inspector: '검수자', processing_date: '처리일',
+  cause_analysis: '원인 분석', repair_info: '수리 결과', repair_period: '수리 기간', repair_cost: '수리비',
+  reviewer: '검토자', inspector: '검수자', processing_date: '처리일', region: '국내/해외',
   link_complaint: '고객불만 연계', complaint_ref: '고객불만 접수번호', complaint_summary: '고객불만 내용',
   link_mr: 'MR 연계', mr_ref: 'MR 번호', mr_summary: 'MR 내용',
   qa_status: 'QA 결재', qa_comment: 'QA 의견', file_urls: '사진/동영상',
@@ -246,6 +246,7 @@ export default function Dashboard() {
   
   const [prodSearch, setProdSearch] = useState('')
   const [dealers, setDealers] = useState<Record<string, string>>({})
+  const [dealerRegions, setDealerRegions] = useState<Record<string, string>>({})   // 거래처 코드 → 'domestic' | 'overseas'
   // LOT / 버전 역추적
   const [traceQuery, setTraceQuery] = useState('')
   const [traceComponent, setTraceComponent] = useState('all')
@@ -294,7 +295,7 @@ export default function Dashboard() {
   const [serviceForm, setServiceForm] = useState({
     hospital_name: '', contact_person: '', contact_phone: '', email: '',
     symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-    cause_code: 'X', action_code: 'PC00', remark: ''
+    cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas'
   })
 
   // 👤 로그인 사용자 역할 (품질보증그룹 결재 권한 판단용)
@@ -533,8 +534,9 @@ const handleLogin = async (e: React.FormEvent) => {
 
   // 거래처 이름 목록 (거래처 관리에서 수정하면 다시 불러옴)
   const reloadDealers = async () => {
-    const dealerData = await fetchAll((f, t) => supabase.from('dealers').select('code, name').order('code').range(f, t))
+    const dealerData = await fetchAll((f, t) => supabase.from('dealers').select('code, name, region').order('code').range(f, t))
     setDealers(Object.fromEntries(dealerData.map((d: any) => [d.code, d.name])))
+    setDealerRegions(Object.fromEntries(dealerData.filter((d: any) => d.region).map((d: any) => [d.code, d.region])))
   }
   const loadAllData = async () => {
     setLoading(true)
@@ -643,14 +645,17 @@ const handleLogin = async (e: React.FormEvent) => {
       warranty_end: w?.end, warranty_basis: w?.basis
     })
 
+    const dealerRegion = eq?.dealer_code ? dealerRegions[eq.dealer_code] : ''
     setServiceForm(prev => ({
-      ...prev, hospital_name: hospital, classification: isWarrantyIn ? 'warranty in' : 'warranty out'
+      ...prev, hospital_name: hospital, classification: isWarrantyIn ? 'warranty in' : 'warranty out',
+      region: dealerRegion === 'domestic' || dealerRegion === 'overseas' ? dealerRegion : prev.region
     }))
   }
 
   const handleSubmitNewService = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newServiceSn.trim()) return alert(t("시리얼 번호를 입력해주세요."))
+    if (!serviceForm.region) return alert(t("국내 / 해외 구분을 선택해 주세요."))
     const caseNo = `CS-${Date.now().toString().slice(-6)}`
 
     setUploadingFiles(true)
@@ -680,6 +685,7 @@ const handleLogin = async (e: React.FormEvent) => {
       status: 'Open',
       issue_description: serviceForm.symptom || serviceForm.problem_description,
       remark: serviceForm.remark,
+      region: serviceForm.region || null,
       file_urls: uploadedUrls
     }]).select().single()
 
@@ -697,7 +703,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-        cause_code: 'X', action_code: 'PC00', remark: ''
+        cause_code: 'X', action_code: 'PC00', remark: '', region: ''
       })
       loadServiceData()
     } else {
@@ -719,6 +725,7 @@ const handleLogin = async (e: React.FormEvent) => {
       reviewer: ef.reviewer, classification: ef.classification, cause_code: ef.cause_code, action_code: ef.action_code,
       cause_analysis: ef.cause_analysis, repair_info: ef.repair_info, resolution_note: ef.repair_info,
       repair_period: ef.repair_period, processing_date: ef.processing_date || null, repair_cost: Number(ef.repair_cost) || 0, inspector: ef.inspector,
+      region: ef.region || null,
     }
     if (submit) { patch.status = 'Closed'; patch.qa_status = 'pending' }
     const { data: saved, error } = await supabase.from('service_cases').update(patch).eq('id', reportModalCase.id).select().maybeSingle()
@@ -806,6 +813,14 @@ const handleLogin = async (e: React.FormEvent) => {
   }, [isDealer, activeTab])
 
   // 🔎 서비스 목록: QA 결재 필터 + 검색어
+  // 국내/해외: 서비스 건에 저장된 값 → 없으면 거래처(출고처) 구분으로
+  const regionOf = (sc: any): '' | 'domestic' | 'overseas' => {
+    if (sc?.region === 'domestic' || sc?.region === 'overseas') return sc.region
+    const code = sc?.dealer_code || equipments.find(e => e.serial_number === sc?.serial_number)?.dealer_code
+    const r = code ? dealerRegions[code] : ''
+    return r === 'domestic' || r === 'overseas' ? r : ''
+  }
+  const REGION_KO: Record<string, string> = { domestic: '국내', overseas: '해외' }
   // 접수일(YYYY-MM-DD, 한국 시간 기준)
   const caseDate = (sc: any) => sc?.created_at ? new Date(sc.created_at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) : ''
   const visibleCases = allServiceCases.filter(sc => {
@@ -901,6 +916,7 @@ const handleLogin = async (e: React.FormEvent) => {
       reviewer: sc.reviewer || myName, classification: sc.classification || 'warranty in', cause_code: sc.cause_code || 'X', action_code: sc.action_code || 'PC00',
       cause_analysis: sc.cause_analysis || '', repair_info: sc.repair_info || '', repair_period: sc.repair_period || '',
       processing_date: sc.processing_date || new Date().toISOString().slice(0, 10), repair_cost: sc.repair_cost || 0, inspector: sc.inspector || myName,
+      region: regionOf(sc),
     }
     setEf(efInit)
     setEfOrig(efInit)
@@ -1366,7 +1382,8 @@ const handleLogin = async (e: React.FormEvent) => {
     const key = `${model}|${desc.substring(0, 30)}`
 
     const sales = salesRecords.find(s => s.serial_number === sc.serial_number)
-    const isDomestic = sales ? (sales.market_type === '국내') : !(/[a-zA-Z]/.test(sc.hospital_name || '') && !sc.hospital_name?.includes('병원'))
+    const rg = regionOf(sc)
+    const isDomestic = rg ? rg === 'domestic' : sales ? (sales.market_type === '국내') : !(/[a-zA-Z]/.test(sc.hospital_name || '') && !sc.hospital_name?.includes('병원'))
 
     const targetMap = isDomestic ? domesticIssueMap : overseasIssueMap
     if (!targetMap[key]) {
@@ -1421,6 +1438,7 @@ const handleLogin = async (e: React.FormEvent) => {
       return {
         '접수번호': c.case_number, 
         '시리얼번호': c.serial_number, 
+        '국내/해외': regionOf(c) === 'domestic' ? '국내' : regionOf(c) === 'overseas' ? '해외' : '-',
         '병원/대리점': c.hospital_name || '-', 
         '담당자': c.contact_person || '-',
         '모델명': c.product_model || equipments.find(e=>e.serial_number===c.serial_number)?.model_name || '-',
@@ -1430,7 +1448,8 @@ const handleLogin = async (e: React.FormEvent) => {
         '상태': c.status, 
         '증상': c.symptom || c.issue_description,
         '원인분석': c.cause_analysis || '', 
-        '수리내용': c.repair_info || c.resolution_note || '', 
+        '접수내용': c.problem_description || '',
+        '수리결과': c.repair_info || c.resolution_note || '', 
         '검수자': c.inspector || '', 
         '처리일': c.processing_date || '',
         '연계구분': linkLabel(c),
@@ -2364,7 +2383,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         const pendingVisible = visibleCases.filter(c => canBulkSelect(c.qa_status)).map(c => c.id)
                         const allOn = pendingVisible.length > 0 && pendingVisible.every(id => selectedCaseIds.includes(id))
                         return <th className="p-4"><input type="checkbox" title={t("결재 가능한 건 전체 선택 (결재 대기 + 상신 전)")} disabled={pendingVisible.length === 0} checked={allOn} onChange={() => setSelectedCaseIds(allOn ? [] : pendingVisible)} /></th>
-                      })()}<th className="p-4 cursor-pointer select-none hover:text-blue-700" onClick={() => setCaseSortAsc(v => !v)} title={t("클릭하여 정렬 순서 변경")}>{t("접수일")} {caseSortAsc ? '▲' : '▼'}</th><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("처리일")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
+                      })()}<th className="p-4 cursor-pointer select-none hover:text-blue-700" onClick={() => setCaseSortAsc(v => !v)} title={t("클릭하여 정렬 순서 변경")}>{t("접수일")} {caseSortAsc ? '▲' : '▼'}</th><th className="p-4">{t("구분")}</th><th className="p-4">{t("접수번호")}</th><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("병원/대리점")}</th><th className="p-4">{t("대표증상원인")}</th><th className="p-4">{t("대표처리구분")}</th><th className="p-4">{t("상태")}</th><th className="p-4">{t("처리일")}</th><th className="p-4">{t("워런티 구분")}</th><th className="p-4">{t("증상 및 요청사항")}</th><th className="p-4">{t("연계 구분")}</th><th className="p-4">{t("QA 결재")}</th><th className="p-4">{t("최종 수정")}</th><th className="p-4">{t("레포트 출력")}</th></tr>
                     </thead>
                     <tbody>
                       {visibleCases.map((sc) => {
@@ -2377,6 +2396,7 @@ const handleLogin = async (e: React.FormEvent) => {
                                 onChange={e => setSelectedCaseIds(e.target.checked ? [...selectedCaseIds, sc.id] : selectedCaseIds.filter(x => x !== sc.id))} /></td>
                             )}
                             <td className="p-4 font-mono font-bold text-slate-800">{caseDate(sc) || '-'}</td>
+                            <td className="p-4">{(() => { const rg = regionOf(sc); return rg ? <span className={`px-2 py-0.5 rounded text-xs font-bold ${rg === 'domestic' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}>{t(REGION_KO[rg])}</span> : <span className="text-slate-400">-</span> })()}</td>
                             <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}{commentCounts[sc.id] ? <span className="ml-1.5 text-[11px] font-sans font-bold text-slate-500 no-underline" title={t("댓글")}>💬{commentCounts[sc.id]}</span> : null}</td>
                             <td className="p-4 font-mono font-bold text-blue-700 cursor-pointer hover:underline" onClick={() => handleSearch(undefined, sc.serial_number)}>{sc.serial_number}</td>
                             <td className="p-4 font-bold text-slate-800">{sc.hospital_name || '-'}</td>
@@ -2624,7 +2644,7 @@ const handleLogin = async (e: React.FormEvent) => {
       {showNewServiceModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
           <div className="bg-white rounded-3xl max-w-2xl w-full p-8 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center mb-6">
+            <div className="flex justify-between items-center mb-6 sticky -top-8 z-30 bg-white -mt-8 pt-8 pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-2xl font-black text-slate-800 flex items-center gap-3">{t("🛠️ 신규 서비스 접수")}</h3>
                 <p className="text-xs text-slate-500 mt-1">{t("접수자")}: <b className="text-slate-700">{myDisplay || myName}</b> · {t("로그인한 계정으로 자동 기록됩니다.")}</p>
@@ -2689,6 +2709,18 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
               </div>
 
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{t("국내 / 해외 구분")} <span className="text-rose-500">*</span> <span className="text-[11px] font-normal text-slate-400">{t("출고처 정보로 자동 선택되며, 바꿀 수 있습니다.")}</span></label>
+                <div className="flex gap-2">
+                  {(['domestic', 'overseas'] as const).map(k => (
+                    <button key={k} type="button" onClick={() => setServiceForm({ ...serviceForm, region: k })}
+                      className={`flex-1 py-2.5 rounded-xl border-2 font-bold transition ${serviceForm.region === k ? (k === 'domestic' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-violet-600 border-violet-600 text-white') : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                      {t(REGION_KO[k])}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">{t("고객사명 (병원)")}</label>
@@ -2714,7 +2746,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   <input type="text" required placeholder={t("예: Humidifier Failure / Power Error")} value={serviceForm.symptom} onChange={e => setServiceForm({...serviceForm, symptom: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-semibold" />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("문제 상세 내역")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("접수 내용")}</label>
                   <textarea 
                     rows={6} 
                     placeholder={t("고장 현상(Symptom)과 특이사항을 상세히 기재해 주세요.\n- 언제부터 발생했나요?\n- 특정 에러 코드(Error Code)가 있나요?\n- 기타 특이사항:")} 
@@ -2778,7 +2810,7 @@ const handleLogin = async (e: React.FormEvent) => {
             style={{ resize: reportWide ? 'none' : 'both' }}
             className={`bg-white rounded-3xl p-6 md:p-8 shadow-2xl border border-slate-200 overflow-y-auto overflow-x-hidden min-w-[360px] min-h-[300px] print:max-w-none print:w-auto print:h-auto print:max-h-none print:overflow-visible print:shadow-none print:border-none print:rounded-none print:p-0 ${reportWide ? 'w-[98vw] h-[96vh] max-w-none' : 'w-[min(1100px,96vw)] max-w-[98vw] h-[92vh] max-h-[98vh]'}`}>
             
-            <div className="flex flex-col gap-3 mb-6 border-b pb-4 print:hidden">
+            <div className="flex flex-col gap-3 mb-6 border-b pb-4 print:hidden sticky -top-6 md:-top-8 z-30 bg-white -mt-6 md:-mt-8 pt-6 md:pt-8">
               <div className="flex flex-wrap items-center gap-3">
                 <h3 className="text-xl font-black text-slate-800 whitespace-nowrap">📄 {R("MEKICS Official Service Report", "MEKICS 서비스 레포트")}</h3>
                 <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold whitespace-nowrap">{REPORT_FORM_NO[lang]}</span>
@@ -2926,7 +2958,15 @@ const handleLogin = async (e: React.FormEvent) => {
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Registered by", "접수자")}</td>
-                      <td colSpan={3} className="p-2 font-bold">{reportModalCase.created_by ? `${whoName(reportModalCase.created_by)}${sigCards[reportModalCase.created_by]?.position ? ' ' + pickPosition(sigCards[reportModalCase.created_by]?.position, lang) : ''}` : '-'}</td>
+                      <td className="p-2 font-bold border-r border-slate-900">{reportModalCase.created_by ? `${whoName(reportModalCase.created_by)}${sigCards[reportModalCase.created_by]?.position ? ' ' + pickPosition(sigCards[reportModalCase.created_by]?.position, lang) : ''}` : '-'}</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Domestic / Overseas", "국내 / 해외")}</td>
+                      <td className="p-2 font-bold">{editMode ? (
+                        <select value={ef.region || ''} onChange={e => setEf({ ...ef, region: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300">
+                          <option value="">-</option>
+                          <option value="domestic">{R("Domestic", "국내")}</option>
+                          <option value="overseas">{R("Overseas", "해외")}</option>
+                        </select>
+                      ) : (regionOf(reportModalCase) === 'domestic' ? R("Domestic", "국내") : regionOf(reportModalCase) === 'overseas' ? R("Overseas", "해외") : '-')}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Name of Hospital", "병원명")}</td>
@@ -2947,7 +2987,7 @@ const handleLogin = async (e: React.FormEvent) => {
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Problem description", "문제 상세")}</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Request details", "접수 내용")}</td>
                       <td colSpan={3} className="p-2 h-16 align-top whitespace-pre-line">
                         {editMode ? <textarea rows={4} value={ef.problem_description} onChange={e => setEf({ ...ef, problem_description: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.problem_description || '-')}
                       </td>
@@ -3017,7 +3057,7 @@ const handleLogin = async (e: React.FormEvent) => {
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair information", "수리 내용")}</td>
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair result", "수리 결과")}</td>
                       <td colSpan={3} className="p-2 h-44 align-top whitespace-pre-line leading-relaxed">
                         {editMode ? <textarea rows={9} value={ef.repair_info} onChange={e => setEf({ ...ef, repair_info: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.repair_info || '-')}
                       </td>
