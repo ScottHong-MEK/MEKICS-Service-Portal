@@ -33,4 +33,15 @@ body {
   body.print-mr .mr-page { margin: 0 !important; height: 296mm; min-height: 0 !important; overflow: hidden; }
   body.print-mr .mr-page + .mr-page { break-before: page; }
   body.print-mr * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  /* 🖨️ 서비스 레포트: 뒤 화면은 숨기고 레포트만 A4 한 장에 맞춰 출력 */
+  body.print-report #app-root { display: block !important; min-height: 0 !important; background: #fff !important; }
+  body.print-report #app-root > *:not(#report-root) { display: none !important; }
+  body.print-report #report-root { position: static !important; display: block !important; inset: auto !important; padding: 0 !important; background: #fff !important; backdrop-filter: none !important; animation: none !important; }
+  body.print-report #report-root > div { width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; overflow: visible !important; resize: none !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; border: none !important; }
+  body.print-report #report-sheet { padding: 10mm 12mm !important; zoom: 0.9; }
+  body.print-report #report-sheet table,
+  body.print-report #report-sheet tr,
+  body.print-report .report-sign { break-inside: avoid; }
+  body.print-report * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

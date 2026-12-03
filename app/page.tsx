@@ -370,6 +370,12 @@ export default function Dashboard() {
   const fmtDT = (v?: string | null) => v ? new Date(v).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'
 
   const [reportModalCase, setSelectedReportCase] = useState<any>(null)
+  // 🖨️ 서비스 레포트가 열려 있는 동안에는 인쇄 시 레포트만 출력 (뒤 화면 제외)
+  useEffect(() => {
+    if (!reportModalCase) return
+    document.body.classList.add('print-report')
+    return () => document.body.classList.remove('print-report')
+  }, [reportModalCase])
   const [reportEditForm, setReportEditForm] = useState({
     reviewer: '', reviewer_date: new Date().toISOString().slice(0, 10),
     classification: 'warranty in', cause_code: 'X', action_code: 'PC00', cause_analysis: '', repair_info: '',
@@ -1643,7 +1649,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 font-sans">
+    <div id="app-root" className="flex min-h-screen bg-slate-50 text-slate-900 font-sans">
       
       {/* 1. 좌측 사이드바 (LNB) */}
       {/* 모바일: 메뉴 열렸을 때 뒤 배경 (누르면 닫힘) */}
@@ -3039,7 +3045,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
       {/* 📄 MEKICS 공식 Service Report 모달 */}
       {reportModalCase && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in print:p-0 print:bg-white">
+        <div id="report-root" className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in print:p-0 print:bg-white">
           <div
             style={{ resize: reportWide ? 'none' : 'both' }}
             className={`bg-white rounded-3xl p-6 md:p-8 shadow-2xl border border-slate-200 overflow-y-auto overflow-x-hidden min-w-[360px] min-h-[300px] print:max-w-none print:w-auto print:h-auto print:max-h-none print:overflow-visible print:shadow-none print:border-none print:rounded-none print:p-0 ${reportWide ? 'w-[98vw] h-[96vh] max-w-none' : 'w-[min(1100px,96vw)] max-w-[98vw] h-[92vh] max-h-[98vh]'}`}>
@@ -3169,7 +3175,7 @@ const handleLogin = async (e: React.FormEvent) => {
             </details>
 
             {/* MEKICS Service Report 공식 인쇄 서식 */}
-            <div className="p-8 border-2 border-slate-900 rounded-none bg-white text-slate-900 font-sans print:p-0 print:border-none">
+            <div id="report-sheet" className="p-8 border-2 border-slate-900 rounded-none bg-white text-slate-900 font-sans print:p-0 print:border-none">
               <div className="flex justify-between items-center border-b-2 border-slate-900 pb-4 mb-6">
                 <div>
                   <img src="/MEKICS-Service-Portal/report-logo.png" onError={e => { const img = e.currentTarget; if (!img.src.endsWith('/logo.png')) img.src = '/MEKICS-Service-Portal/logo.png' }} alt="MEK Logo" className="h-8 w-auto mb-1 object-contain" />
@@ -3410,7 +3416,7 @@ const handleLogin = async (e: React.FormEvent) => {
               )}
 
               {/* 결재란: 작성 / 검토 / 품질보증 승인 */}
-              <div className="flex justify-end mt-6">
+              <div className="report-sign flex justify-end mt-6">
                 <table className="text-[11px] border-collapse border border-slate-900 text-center">
                   <tbody>
                     <tr className="bg-slate-100 font-bold">
