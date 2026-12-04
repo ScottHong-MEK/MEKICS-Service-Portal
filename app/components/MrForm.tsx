@@ -11,6 +11,7 @@ import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
 import type { LinkedDoc } from './LinkedDocs'
 import { CommentThread } from './Comments'
+import { notifyDoc } from '../lib/notify'
 
 export const MR_FORM_NO = 'MSF-730-026(Rev.06)'
 const REQ_TYPES = ['Field Complaint', 'PMS', '품질문제', '생산성향상', '원가절감', '신뢰성향상', '기능추가/삭제', '기타']
@@ -133,6 +134,7 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
     const nh = { doc_no: (data as any).doc_no, status: (data as any).status || '' }
     setHead(nh); setHeadOrig(nh)
     setEdit(false)
+    notifyDoc(doc.id)
     onSaved(data as LinkedDoc)
   }
 

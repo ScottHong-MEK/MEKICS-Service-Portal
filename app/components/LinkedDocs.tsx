@@ -11,6 +11,7 @@ import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
 import { MR_STATUSES, isTempMrNo } from './MrForm'
 import { CommentThread } from './Comments'
+import { notifyDoc } from '../lib/notify'
 
 export type DocFile = { name: string; path: string; size: number; type: string }
 export type LinkedDoc = {
@@ -154,6 +155,7 @@ export function DocEditorModal({ initial, defaultType, onClose, onSaved, canAssi
       if (removed.length) await supabase.storage.from(BUCKET).remove(removed)
       const { data, error } = await supabase.from('linked_docs').update({ ...base, files: [...files, ...uploaded] }).eq('id', id).select().single()
       if (error) throw error
+      notifyDoc(id)
       onSaved(data as LinkedDoc)
     } catch (err: any) {
       alert(`${t('저장 실패')}: ${/duplicate|unique/i.test(err.message) ? t('이미 등록된 번호입니다.') : err.message}`)

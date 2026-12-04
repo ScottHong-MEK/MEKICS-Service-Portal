@@ -466,10 +466,25 @@ useEffect(() => {
 
   // 📧 알림 메일의 '포털에서 보기' 링크 (?case=서비스건ID) → 로그인 후 해당 레포트 바로 열기
   const [pendingCaseId, setPendingCaseId] = useState<string | null>(null)
+  const [pendingDocId, setPendingDocId] = useState<string | null>(null)
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('case')
-    if (id) setPendingCaseId(id)
+    const q = new URLSearchParams(window.location.search)
+    if (q.get('case')) setPendingCaseId(q.get('case'))
+    if (q.get('doc')) setPendingDocId(q.get('doc'))
   }, [])
+  // 📧 고객불만 / MR 알림 메일의 '포털에서 보기' (?doc=문서ID) → 해당 문서 바로 열기
+  useEffect(() => {
+    if (!pendingDocId || !session || loading) return
+    const id = pendingDocId
+    setPendingDocId(null)
+    window.history.replaceState(null, '', window.location.pathname)
+    setActiveTab('links')
+    supabase.from('linked_docs').select('*').eq('id', id).maybeSingle().then(({ data }) => {
+      if (!data) return
+      if ((data as any).doc_type === 'mr') setMrDoc(data as LinkedDoc)
+      else setDocViewer(data as LinkedDoc)
+    })
+  }, [pendingDocId, session, loading])
   useEffect(() => {
     if (!pendingCaseId || !session || loading) return
     const id = pendingCaseId
