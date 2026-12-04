@@ -923,4 +923,9 @@ export const en: Record<string, string> = {
   "의료사고": "Medical accident",
   "의료사고(Vigilance/부작용) 건으로 접수합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?": "This will be registered as a medical accident (Vigilance / side effect). A notification email will be sent to the quality manager. Continue?",
   "의료사고(Vigilance/부작용) 건으로 변경합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?": "This will be changed to a medical accident (Vigilance / side effect). A notification email will be sent to the quality manager. Continue?",
+  // ── 2026-12-04 품질보증 판단 ──
+  "환자 위해 여부와 부작용 보고 대상 여부를 모두 선택해 주세요.": "Select both patient harm and side-effect report.",
+  "판단 근거를 입력해 주세요.": "Enter the basis for the assessment.",
+  "의료사고·고객불만 건은 결재 전에 '품질보증 판단'(환자 위해 여부 / 부작용 보고 대상 / 근거)을 먼저 저장해 주세요.": "For medical accident / complaint cases, save the QA assessment (patient harm / side-effect report / basis) before approval.",
+  "판단 저장": "Save assessment",
 }
