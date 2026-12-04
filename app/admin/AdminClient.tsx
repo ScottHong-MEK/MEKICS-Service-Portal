@@ -67,6 +67,17 @@ export default function AdminClient() {
 
   useEffect(() => { loadUsers(); loadDealers(); }, []);
 
+  // 📧 알림 메일 테스트 발송 (notify-case 함수)
+  const [mailBusy, setMailBusy] = useState(false);
+  const sendTestMail = async () => {
+    setMailBusy(true);
+    const { data, error } = await supabase.functions.invoke('notify-case', { body: { test: true } });
+    setMailBusy(false);
+    if (error) return alert(`${t("메일 발송 실패")}: ${error.message}`);
+    if (!data?.success) return alert(`${t("메일 발송 실패")}: ${data?.message || ''}`);
+    alert(`${t("테스트 메일을 보냈습니다.")}\n${(data.to || []).join(', ')}`);
+  };
+
   const dealerName = (code: string | null) => (code ? dealers.find(d => d.code === code)?.name || code : '-');
 
   const run = async (fn: () => Promise<{ success: boolean; message?: string }>, okMsg?: string) => {
@@ -143,6 +154,18 @@ export default function AdminClient() {
             {t("← 메인 포털로")}
           </Link>
         </div>
+
+        {/* 📧 알림 메일 테스트 */}
+        <section className="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xl">
+          <div>
+            <h2 className="text-lg font-bold text-white">{t("📧 알림 메일")}</h2>
+            <p className="text-xs text-slate-400 mt-1">{t("고객불만 연계 건·초도불량 건이 등록되면 지정한 사람에게 메일이 갑니다. 버튼을 누르면 테스트 메일 1통을 보냅니다.")}</p>
+          </div>
+          <button type="button" disabled={mailBusy} onClick={sendTestMail}
+            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap">
+            {mailBusy ? t("보내는 중…") : t("테스트 메일 보내기")}
+          </button>
+        </section>
 
         {/* 신규 계정 */}
         <section className="bg-slate-800 p-6 rounded-2xl border border-slate-700 space-y-4 shadow-xl">
