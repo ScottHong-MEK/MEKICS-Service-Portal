@@ -48,6 +48,18 @@ const MEK_CATEGORIES = [
 // 값이 비어 있는 기존 건: 고객불만 연계 → 고객불만, 그 외 → 단순 서비스
 const catOf = (c: any): string => c?.mek_category || (c?.link_complaint ? 'complaint' : 'service')
 const catShort = (k: string, lang: string) => ({ vigilance: lang === 'ko' ? '의료사고' : 'Vigilance', complaint: lang === 'ko' ? '고객불만' : 'Complaint', feedback: 'Feedback', service: lang === 'ko' ? '단순 서비스' : 'Service' } as Record<string, string>)[k] || k
+// 🩺 품질보증 판단 (환자 위해 / 부작용 보고 대상)
+const HARM_OPTS = [
+  { k: 'none', ko: '없음', en: 'None' },
+  { k: 'possible', ko: '가능성 있음', en: 'Possible' },
+  { k: 'occurred', ko: '발생', en: 'Occurred' },
+] as const
+const REPORT_OPTS = [
+  { k: 'no', ko: '비대상', en: 'Not reportable' },
+  { k: 'yes', ko: '보고 대상', en: 'Reportable' },
+] as const
+const harmLabel = (k: string | null | undefined, lang: string) => { const o = HARM_OPTS.find(x => x.k === k); return o ? (lang === 'ko' ? o.ko : o.en) : '' }
+const reportLabel = (k: string | null | undefined, lang: string) => { const o = REPORT_OPTS.find(x => x.k === k); return o ? (lang === 'ko' ? o.ko : o.en) : '' }
 const QM_NOTICE_KO = '의료사고 보고 / 고객불만에 해당하는 경우 경영대리인(품질책임자)에게 보고한다.'
 const QM_NOTICE_EN = 'In case of a medical accident report / customer complaint, report it to the management representative (quality manager).'
 
@@ -75,6 +87,7 @@ const FIELD_LABELS: Record<string, string> = {
   cause_analysis: '원인 분석', repair_info: '수리 결과', repair_period: '수리 기간', repair_cost: '수리비',
   reviewer: '검토자', inspector: '검수자', processing_date: '처리일', region: '국내/해외',
   link_complaint: '고객불만 연계', complaint_ref: '고객불만 접수번호', complaint_summary: '고객불만 내용',
+  patient_harm: '환자 위해 여부', reportable: '부작용 보고 대상', risk_basis: '판단 근거',
   mek_category: 'MEK 검토 구분', mek_doc_no: '문서번호', customer_request: '요청사항', medical_opinion: '의료진 의견',
   country_code: '국가코드', early_failure: '초도불량', ef_status: '초도불량 판정', ef_comment: '초도불량 판정 의견', replacement_serial: '교체 제품 S/N',
   link_mr: 'MR 연계', mr_ref: 'MR 번호', mr_summary: 'MR 내용',
@@ -375,6 +388,7 @@ export default function Dashboard() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'closed'>('all')   // 처리 상태 필터 (처리 중 = Closed 아닌 건)
   const [qaForm, setQaForm] = useState<LinkFields & { qa_comment: string }>({ ...EMPTY_LINK, qa_comment: '' })
   const [qaSaving, setQaSaving] = useState(false)
+  const [riskForm, setRiskForm] = useState<{ patient_harm: string; reportable: string; risk_basis: string }>({ patient_harm: '', reportable: '', risk_basis: '' })
   // ✏️ 레포트 양식에서 직접 수정
   const [editMode, setEditMode] = useState(false)
   const [ef, setEf] = useState<any>({})
@@ -1035,6 +1049,7 @@ const handleLogin = async (e: React.FormEvent) => {
     setSelectedReportCase(sc)
     setReportEditForm({ reviewer: sc.reviewer||myName, reviewer_date: sc.created_at?.slice(0,10)||new Date().toISOString().slice(0,10), classification: sc.classification||'warranty in', cause_code: sc.cause_code||'X', action_code: sc.action_code||'PC00', cause_analysis: sc.cause_analysis||'', repair_info: sc.repair_info||'', repair_period: sc.repair_period||'', repair_cost: sc.repair_cost||0, inspector: sc.inspector||myName, processing_date: sc.processing_date||new Date().toISOString().slice(0,10) })
     setQaForm({ ...linkFromCase(sc), qa_comment: sc.qa_comment || '' })
+    setRiskForm({ patient_harm: sc.patient_harm || '', reportable: sc.reportable || '', risk_basis: sc.risk_basis || '' })
     setEditMode(false)
     const efInit = {
       hospital_name: sc.hospital_name || '', contact_person: sc.contact_person || '', contact_phone: sc.contact_phone || '', email: sc.email || '',
@@ -1054,7 +1069,7 @@ const handleLogin = async (e: React.FormEvent) => {
     setEfOrig(efInit)
     loadCaseDocs(sc.id)
     loadCaseHistory(sc.id)
-    loadSigCards([sc.created_by, sc.updated_by, sc.qa_submitted_by, sc.qa_checked_by, sc.qa_reviewed_by, sc.ef_decided_by])
+    loadSigCards([sc.created_by, sc.updated_by, sc.qa_submitted_by, sc.qa_checked_by, sc.qa_reviewed_by, sc.ef_decided_by, sc.risk_by])
   }
 
   // ✅ 품질보증그룹 결재: 승인 / 반려 / 승인 취소(재검토)
@@ -1063,6 +1078,8 @@ const handleLogin = async (e: React.FormEvent) => {
     if ((decision === 'reviewed' || decision === 'approved') && reportModalCase.status !== 'Closed' && myRole !== 'hq_admin') return alert(t("처리완료되지 않은 건은 결재할 수 없습니다. 먼저 처리 결과를 입력하고 '수리 완료로 저장'을 해 주세요."))
     if ((decision === 'approved' || decision === 'pending') && !isFinalApprover) return alert(t("최종 승인은 그룹장/팀장(최종 승인 권한)만 할 수 있습니다."))
     if (isDirty) return alert(t("저장되지 않은 변경 내용이 있습니다. 먼저 저장한 뒤 결재해 주세요."))
+    if ((decision === 'approved' || decision === 'reviewed') && ['vigilance', 'complaint'].includes(catOf(reportModalCase)) && (!reportModalCase.patient_harm || !reportModalCase.reportable))
+      return alert(t("의료사고·고객불만 건은 결재 전에 '품질보증 판단'(환자 위해 여부 / 부작용 보고 대상 / 근거)을 먼저 저장해 주세요."))
     let comment = qaForm.qa_comment.trim()
     if (decision === 'rejected' && !comment) {
       comment = (prompt(t("반려 사유를 입력해 주세요.")) || '').trim()
@@ -1091,6 +1108,22 @@ const handleLogin = async (e: React.FormEvent) => {
     }).eq('id', reportModalCase.id).select().maybeSingle()
     setQaSaving(false)
     if (error) return alert(`${t("결재 처리 실패")}: ${error.message}`)
+    loadServiceData()
+    if (saved) openReport(saved)
+  }
+
+  // 🩺 품질보증 판단 저장 (환자 위해 여부 / 부작용 보고 대상 / 근거)
+  const riskDirty = !!reportModalCase && (riskForm.patient_harm !== (reportModalCase.patient_harm || '') || riskForm.reportable !== (reportModalCase.reportable || '') || riskForm.risk_basis.trim() !== (reportModalCase.risk_basis || ''))
+  const handleSaveRisk = async () => {
+    if (!reportModalCase || !isQaApprover) return
+    if (!riskForm.patient_harm || !riskForm.reportable) return alert(t("환자 위해 여부와 부작용 보고 대상 여부를 모두 선택해 주세요."))
+    if (!riskForm.risk_basis.trim()) return alert(t("판단 근거를 입력해 주세요."))
+    setQaSaving(true)
+    const { data: saved, error } = await supabase.from('service_cases')
+      .update({ patient_harm: riskForm.patient_harm, reportable: riskForm.reportable, risk_basis: riskForm.risk_basis.trim() })
+      .eq('id', reportModalCase.id).select().maybeSingle()
+    setQaSaving(false)
+    if (error) return alert(`${t("저장 실패")}: ${error.message}`)
     loadServiceData()
     if (saved) openReport(saved)
   }
@@ -1638,6 +1671,9 @@ const handleLogin = async (e: React.FormEvent) => {
         '의료진 의견': c.medical_opinion || '',
         'MEK 검토 구분': catShort(catOf(c), 'ko'),
         '문서번호': c.mek_doc_no || '',
+        '환자 위해 여부': harmLabel(c.patient_harm, 'ko'),
+        '부작용 보고 대상': reportLabel(c.reportable, 'ko'),
+        '판단 근거': c.risk_basis || '',
         '국가코드': c.country_code || '',
         '초도불량': c.early_failure ? (EF_STATUS_KO[c.ef_status] || 'Y') : '',
         '교체 제품 S/N': c.replacement_serial || '',
@@ -3604,6 +3640,42 @@ const handleLogin = async (e: React.FormEvent) => {
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Document No.", "문서번호")}</td>
                       <td colSpan={3} className="p-2 font-mono">{editMode ? <input type="text" value={ef.mek_doc_no || ''} onChange={e => setEf({ ...ef, mek_doc_no: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.mek_doc_no || '-')}</td>
+                    </tr>
+                    )}
+                    {!isDealer && (
+                    <tr className="border-b border-slate-900">
+                      <td className={`font-bold p-2 border-r border-slate-900 align-top ${['vigilance', 'complaint'].includes(catOf(reportModalCase)) && !reportModalCase.patient_harm ? 'bg-amber-50 text-amber-800' : 'bg-slate-100'}`}>{R("QA assessment", "품질보증 판단")}</td>
+                      <td colSpan={3} className="p-2">
+                        {isQaApprover && !editMode && reportModalCase.qa_status !== 'approved' ? (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                              <span className="flex items-center gap-2"><strong>{R("Patient harm", "환자 위해 여부")}</strong>
+                                {HARM_OPTS.map(o => (
+                                  <label key={o.k} className="flex items-center gap-1 cursor-pointer"><input type="radio" name="risk_harm" checked={riskForm.patient_harm === o.k} onChange={() => setRiskForm({ ...riskForm, patient_harm: o.k })} />{lang === 'ko' ? o.ko : o.en}</label>
+                                ))}
+                              </span>
+                              <span className="flex items-center gap-2"><strong>{R("Side-effect report", "부작용 보고")}</strong>
+                                {REPORT_OPTS.map(o => (
+                                  <label key={o.k} className="flex items-center gap-1 cursor-pointer"><input type="radio" name="risk_report" checked={riskForm.reportable === o.k} onChange={() => setRiskForm({ ...riskForm, reportable: o.k })} />{lang === 'ko' ? o.ko : o.en}</label>
+                                ))}
+                              </span>
+                            </div>
+                            <textarea rows={2} value={riskForm.risk_basis} onChange={e => setRiskForm({ ...riskForm, risk_basis: e.target.value })}
+                              placeholder={R("Basis, e.g. medical staff confirmed no patient effect; alarm stopped use, output to patient unaffected", "판단 근거 (예: 의료진 의견상 환자 영향 없음. 알람 발생으로 사용 중단되어 환자 출력에는 이상 없음)")}
+                              className="w-full border border-slate-300 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" />
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] text-slate-500">{reportModalCase.risk_at ? `${whoName(reportModalCase.risk_by)} · ${String(reportModalCase.risk_at).slice(0, 10)}` : R("Not assessed yet", "아직 판단 기록 없음")}</span>
+                              <button type="button" disabled={qaSaving || !riskDirty} onClick={handleSaveRisk} className="px-3 py-1 rounded bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-900 disabled:opacity-40">{t("판단 저장")}</button>
+                            </div>
+                          </div>
+                        ) : reportModalCase.patient_harm || reportModalCase.reportable ? (
+                          <div className="space-y-0.5">
+                            <div><strong>{R("Patient harm", "환자 위해 여부")}:</strong> {harmLabel(reportModalCase.patient_harm, lang) || '-'} &nbsp;/&nbsp; <strong>{R("Side-effect report", "부작용 보고")}:</strong> {reportLabel(reportModalCase.reportable, lang) || '-'}</div>
+                            {reportModalCase.risk_basis && <div className="whitespace-pre-line text-slate-700">{reportModalCase.risk_basis}</div>}
+                            <div className="text-[10px] text-slate-500">{whoName(reportModalCase.risk_by)} · {String(reportModalCase.risk_at || '').slice(0, 10)}</div>
+                          </div>
+                        ) : <span className="text-slate-400">{R("Not assessed yet (entered by QA)", "아직 판단 기록 없음 (품질보증그룹 입력)")}</span>}
+                      </td>
                     </tr>
                     )}
                     <tr className="border-b border-slate-900">
