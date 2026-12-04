@@ -912,4 +912,15 @@ export const en: Record<string, string> = {
   "테스트 메일 보내기": "Send test email",
   "메일 발송 실패": "Email failed",
   "테스트 메일을 보냈습니다.": "Test email sent.",
+  // ── 2026-12-04 고객서비스요청서 항목 ──
+  "고객이 요청한 내용 (예: 교체 요청, 수리 요청)": "What the customer asks for (e.g. replacement, repair)",
+  "환자 상태에 대한 의료진 의견": "Opinion of medical staff on patient condition",
+  "환자 영향 여부 (예: 사용 중 환자 위해 없음)": "Any effect on the patient (e.g. no harm to patient during use)",
+  "MEK 검토 구분": "MEK review",
+  "문서번호": "Document No.",
+  "부작용 보고 / 고객불만 처리 문서번호 (있으면)": "Side effect report / complaint document No. (if any)",
+  "(접수 시 알림 메일 자동 발송)": "(a notification email is sent on registration)",
+  "의료사고": "Medical accident",
+  "의료사고(Vigilance/부작용) 건으로 접수합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?": "This will be registered as a medical accident (Vigilance / side effect). A notification email will be sent to the quality manager. Continue?",
+  "의료사고(Vigilance/부작용) 건으로 변경합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?": "This will be changed to a medical accident (Vigilance / side effect). A notification email will be sent to the quality manager. Continue?",
 }
