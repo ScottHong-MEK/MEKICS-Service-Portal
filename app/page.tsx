@@ -38,6 +38,19 @@ const linkPayload = (l: LinkFields) => ({
 })
 // 연계 구분 표시용 라벨 (한국어 키 → t() 로 번역)
 const linkLabel = (c: any) => c?.link_complaint && c?.link_mr ? '고객불만+MR 연계' : c?.link_complaint ? '고객불만 연계' : c?.link_mr ? 'MR 연계' : '단순건'
+// 📋 MEK 검토 구분 (MSF-820-001 고객서비스요청서 기준 4분류)
+const MEK_CATEGORIES = [
+  { k: 'vigilance', ko: '의료사고 (Vigilance/부작용 보고)', en: 'Medical accident (Vigilance / side effect report)', desc: '부작용 보고 등 안정성 정보 관리 절차(MQP-822)에 해당', descEn: 'Follow the safety information procedure (MQP-822), e.g. side effect reporting' },
+  { k: 'complaint', ko: '고객불만 (시정 및 예방조치)', en: 'Customer complaint (Corrective & preventive action)', desc: '의료기기의 동일성·품질·내구성·신뢰성·안전 또는 성능에 관련된 결함', descEn: 'Defect related to identity, quality, durability, reliability, safety or performance' },
+  { k: 'feedback', ko: 'Feedback (고객 요구사항)', en: 'Feedback (Customer requirements)', desc: '의료사고·고객불만·서비스에 해당하지 않는 고객 요구사항', descEn: 'Customer requirements not covered by the other categories' },
+  { k: 'service', ko: '서비스 (단순 서비스)', en: 'Service (Simple service)', desc: '', descEn: '' },
+] as const
+// 값이 비어 있는 기존 건: 고객불만 연계 → 고객불만, 그 외 → 단순 서비스
+const catOf = (c: any): string => c?.mek_category || (c?.link_complaint ? 'complaint' : 'service')
+const catShort = (k: string, lang: string) => ({ vigilance: lang === 'ko' ? '의료사고' : 'Vigilance', complaint: lang === 'ko' ? '고객불만' : 'Complaint', feedback: 'Feedback', service: lang === 'ko' ? '단순 서비스' : 'Service' } as Record<string, string>)[k] || k
+const QM_NOTICE_KO = '의료사고 보고 / 고객불만에 해당하는 경우 경영대리인(품질책임자)에게 보고한다.'
+const QM_NOTICE_EN = 'In case of a medical accident report / customer complaint, report it to the management representative (quality manager).'
+
 // 🆕 초도불량: 출고 후 3개월(90일) 이내 여부 / QA 판정 라벨
 const EF_DAYS = 90
 const withinEfWindow = (shipDate?: string | null, at?: string | null) => {
@@ -62,6 +75,7 @@ const FIELD_LABELS: Record<string, string> = {
   cause_analysis: '원인 분석', repair_info: '수리 결과', repair_period: '수리 기간', repair_cost: '수리비',
   reviewer: '검토자', inspector: '검수자', processing_date: '처리일', region: '국내/해외',
   link_complaint: '고객불만 연계', complaint_ref: '고객불만 접수번호', complaint_summary: '고객불만 내용',
+  mek_category: 'MEK 검토 구분', mek_doc_no: '문서번호', customer_request: '요청사항', medical_opinion: '의료진 의견',
   country_code: '국가코드', early_failure: '초도불량', ef_status: '초도불량 판정', ef_comment: '초도불량 판정 의견', replacement_serial: '교체 제품 S/N',
   link_mr: 'MR 연계', mr_ref: 'MR 번호', mr_summary: 'MR 내용',
   qa_status: 'QA 결재', qa_comment: 'QA 의견', file_urls: '사진/동영상',
@@ -327,7 +341,7 @@ export default function Dashboard() {
     hospital_name: '', contact_person: '', contact_phone: '', email: '',
     symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
     cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas', dealer_code: '',
-    country_code: '', early_failure: false,
+    country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '',
     // 현장에서 바로 처리한 경우: 처리 결과까지 함께 등록
     withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true,
   })
@@ -728,6 +742,7 @@ const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newServiceSn.trim()) return alert(t("시리얼 번호를 입력해주세요."))
     if (!serviceForm.region) return alert(t("국내 / 해외 구분을 선택해 주세요."))
+    if (!isDealer && serviceForm.mek_category === 'vigilance' && !confirm(t("의료사고(Vigilance/부작용) 건으로 접수합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?"))) return
     if (serviceForm.withResult && !serviceForm.repair_info.trim()) return alert(t("처리 결과를 함께 등록하려면 수리 결과를 입력해 주세요."))
     // 생산이력에 없는 시리얼이면 장비를 먼저 등록 (서비스 접수 시 자동등록)
     {
@@ -774,6 +789,10 @@ const handleLogin = async (e: React.FormEvent) => {
       region: serviceForm.region || null,
       country_code: serviceForm.country_code || (isDealer ? toAlpha3(myDealerInfo?.country) : '') || null,
       early_failure: serviceForm.early_failure,
+      mek_category: isDealer ? null : serviceForm.mek_category,
+      mek_doc_no: isDealer ? null : (serviceForm.mek_doc_no.trim() || null),
+      customer_request: serviceForm.customer_request.trim() || null,
+      medical_opinion: serviceForm.medical_opinion.trim() || null,
       file_urls: uploadedUrls,
       ...(serviceForm.withResult ? {
         reviewer: myName, cause_analysis: serviceForm.cause_analysis, repair_info: serviceForm.repair_info, resolution_note: serviceForm.repair_info,
@@ -798,7 +817,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
+        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
       })
       loadServiceData()
     } else {
@@ -812,6 +831,7 @@ const handleLogin = async (e: React.FormEvent) => {
     if (reportModalCase.qa_status === 'approved') return alert(t("품질보증그룹 승인이 끝난 이력은 수정할 수 없습니다. QA에 승인 취소를 요청하세요."))
     if (!String(ef.symptom || '').trim()) return alert(t("증상을 입력해 주세요."))
     if (!submit && changedEfKeys.length === 0) return alert(t("변경된 내용이 없습니다."))
+    if (!isDealer && ef.mek_category === 'vigilance' && catOf(reportModalCase) !== 'vigilance' && !confirm(t("의료사고(Vigilance/부작용) 건으로 변경합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?"))) return
     const changes = changedEfKeys.length ? `\n\n${t("변경된 항목")}:\n${changeList()}` : ''
     if (!confirm((submit ? t("수리 완료로 저장하고 품질보증그룹에 결재를 상신하시겠습니까?") : t("변경된 내용을 저장하시겠습니까?")) + changes)) return
     const patch: any = {
@@ -825,6 +845,9 @@ const handleLogin = async (e: React.FormEvent) => {
       country_code: ef.country_code || null,
       early_failure: !!ef.early_failure,
       replacement_serial: String(ef.replacement_serial || '').trim().toUpperCase() || null,
+      customer_request: String(ef.customer_request || '').trim() || null,
+      medical_opinion: String(ef.medical_opinion || '').trim() || null,
+      ...(isDealer ? {} : { mek_category: ef.mek_category || null, mek_doc_no: String(ef.mek_doc_no || '').trim() || null }),
     }
     if (submit) { patch.status = 'Closed'; patch.qa_status = 'pending' }
     const { data: saved, error } = await supabase.from('service_cases').update(patch).eq('id', reportModalCase.id).select().maybeSingle()
@@ -1024,6 +1047,8 @@ const handleLogin = async (e: React.FormEvent) => {
       country_code: sc.country_code || '',
       early_failure: !!sc.early_failure,
       replacement_serial: sc.replacement_serial || '',
+      customer_request: sc.customer_request || '', medical_opinion: sc.medical_opinion || '',
+      mek_category: catOf(sc), mek_doc_no: sc.mek_doc_no || '',
     }
     setEf(efInit)
     setEfOrig(efInit)
@@ -1609,6 +1634,13 @@ const handleLogin = async (e: React.FormEvent) => {
         '증상': c.symptom || c.issue_description,
         '원인분석': c.cause_analysis || '', 
         '접수내용': c.problem_description || '',
+        '요청사항': c.customer_request || '',
+        '의료진 의견': c.medical_opinion || '',
+        'MEK 검토 구분': catShort(catOf(c), 'ko'),
+        '문서번호': c.mek_doc_no || '',
+        '국가코드': c.country_code || '',
+        '초도불량': c.early_failure ? (EF_STATUS_KO[c.ef_status] || 'Y') : '',
+        '교체 제품 S/N': c.replacement_serial || '',
         '수리결과': c.repair_info || c.resolution_note || '', 
         '검수자': c.inspector || '', 
         '처리일': c.processing_date || '',
@@ -2646,6 +2678,8 @@ const handleLogin = async (e: React.FormEvent) => {
                             <td className="p-4 text-slate-800 font-medium truncate max-w-xs">{sc.symptom || sc.issue_description}</td>
                             <td className="p-4">
                               <span className={`px-2.5 py-1 rounded text-xs font-bold border ${sc.link_complaint ? 'bg-rose-50 text-rose-700 border-rose-200' : sc.link_mr ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-slate-50 text-slate-500 border-slate-200'}`} title={[sc.complaint_ref, sc.mr_ref].filter(Boolean).join(' / ')}>{t(linkLabel(sc))}</span>
+                              {catOf(sc) === 'vigilance' && <span className="ml-1 px-2 py-1 rounded text-xs font-bold border bg-red-600 text-white border-red-600">{t("의료사고")}</span>}
+                              {sc.mek_category === 'feedback' && <span className="ml-1 px-2 py-1 rounded text-xs font-bold border bg-sky-50 text-sky-700 border-sky-200">Feedback</span>}
                               {sc.early_failure && <span className={`ml-1 px-2 py-1 rounded text-xs font-bold border ${sc.ef_status === 'approved' ? 'bg-amber-600 text-white border-amber-600' : sc.ef_status === 'rejected' ? 'bg-slate-50 text-slate-400 border-slate-200 line-through' : 'bg-amber-50 text-amber-700 border-amber-300'}`} title={t(EF_STATUS_KO[sc.ef_status] || '')}>{t("초도불량")}</span>}
                             </td>
                             <td className="p-4">
@@ -3044,6 +3078,37 @@ const handleLogin = async (e: React.FormEvent) => {
                   />
                   <p className="text-[11px] text-slate-400 mt-1">{t("* 엔터(Enter)로 줄바꿈이 가능하며, 우측 하단을 드래그하여 입력창 크기를 조절할 수 있습니다.")}</p>
                 </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t("요청사항")} <span className="text-[11px] font-normal text-slate-400">{t("고객이 요청한 내용 (예: 교체 요청, 수리 요청)")}</span></label>
+                  <textarea rows={2} value={serviceForm.customer_request} onChange={e => setServiceForm({ ...serviceForm, customer_request: e.target.value })}
+                    className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 resize-y focus:border-blue-500 outline-none" />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t("환자 상태에 대한 의료진 의견")} <span className="text-[11px] font-normal text-slate-400">{t("환자 영향 여부 (예: 사용 중 환자 위해 없음)")}</span></label>
+                  <textarea rows={2} value={serviceForm.medical_opinion} onChange={e => setServiceForm({ ...serviceForm, medical_opinion: e.target.value })}
+                    className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 resize-y focus:border-blue-500 outline-none" />
+                </div>
+                {!isDealer && (
+                  <div className={`rounded-2xl border-2 p-4 ${serviceForm.mek_category === 'vigilance' ? 'border-red-400 bg-red-50/50' : 'border-slate-200 bg-slate-50'}`}>
+                    <label className="block font-bold text-slate-800 mb-2">{t("MEK 검토 구분")} <span className="text-rose-500">*</span></label>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {MEK_CATEGORIES.map(c => (
+                        <label key={c.k} className={`flex items-start gap-2 rounded-xl border-2 px-3 py-2 cursor-pointer ${serviceForm.mek_category === c.k ? (c.k === 'vigilance' ? 'border-red-500 bg-white' : 'border-blue-500 bg-white') : 'border-slate-200 bg-white/60'}`}>
+                          <input type="radio" name="mek_category" className="mt-1" checked={serviceForm.mek_category === c.k} onChange={() => setServiceForm({ ...serviceForm, mek_category: c.k })} />
+                          <span><span className="font-bold">{lang === 'ko' ? c.ko : c.en}</span>{c.desc && <span className="block text-[11px] text-slate-500">{lang === 'ko' ? c.desc : c.descEn}</span>}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-600 shrink-0">{t("문서번호")}</span>
+                      <input type="text" value={serviceForm.mek_doc_no} onChange={e => setServiceForm({ ...serviceForm, mek_doc_no: e.target.value })} placeholder={t("부작용 보고 / 고객불만 처리 문서번호 (있으면)")}
+                        className="flex-1 border-2 border-slate-200 rounded-xl px-3 py-1.5 text-sm focus:border-blue-500 outline-none" />
+                    </div>
+                    {(serviceForm.mek_category === 'vigilance' || serviceForm.mek_category === 'complaint') && (
+                      <p className={`text-xs font-bold mt-2 ${serviceForm.mek_category === 'vigilance' ? 'text-red-700' : 'text-rose-700'}`}>⚠️ {lang === 'ko' ? QM_NOTICE_KO : QM_NOTICE_EN} {t("(접수 시 알림 메일 자동 발송)")}</p>
+                    )}
+                  </div>
+                )}
 
                 {/* ✅ 현장 처리 완료 시: 처리 결과까지 함께 등록 */}
                 <div className={`rounded-2xl border-2 p-4 ${serviceForm.withResult ? 'border-emerald-300 bg-emerald-50/40' : 'border-dashed border-slate-200'}`}>
@@ -3370,6 +3435,18 @@ const handleLogin = async (e: React.FormEvent) => {
                         {editMode ? <textarea rows={4} value={ef.problem_description} onChange={e => setEf({ ...ef, problem_description: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.problem_description || '-')}
                       </td>
                     </tr>
+                    <tr className="border-b border-slate-900">
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Requests", "요청사항")}</td>
+                      <td colSpan={3} className="p-2 align-top whitespace-pre-line">
+                        {editMode ? <textarea rows={2} value={ef.customer_request || ''} onChange={e => setEf({ ...ef, customer_request: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.customer_request || '-')}
+                      </td>
+                    </tr>
+                    <tr className="border-b border-slate-900">
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Opinion of medical staff on patient condition", "환자 상태에 대한 의료진 의견")}</td>
+                      <td colSpan={3} className="p-2 align-top whitespace-pre-line">
+                        {editMode ? <textarea rows={2} value={ef.medical_opinion || ''} onChange={e => setEf({ ...ef, medical_opinion: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.medical_opinion || '-')}
+                      </td>
+                    </tr>
                     <tr>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Remark", "비고")}</td>
                       <td colSpan={3} className="p-2">{editMode ? <input type="text" value={ef.remark} onChange={e => setEf({ ...ef, remark: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.remark || '-')}</td>
@@ -3494,12 +3571,41 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
               )}
 
-              <div className="mt-6">
-                <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0">
-                  {R("Linked records / QA review", "연계 이력 / 품질보증 검토")}
+              {/* 🔒 내부 정보 (MEK 검토 / 연계 이력 / QA 의견): 화면에만 표시, 인쇄물에는 나오지 않음 */}
+              <div className="mt-6 print:hidden">
+                <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0 flex justify-between">
+                  <span>{R("MEK review / Linked records (internal)", "MEK 검토 / 연계 이력 (내부)")}</span>
+                  <span className="normal-case font-normal text-[10px] text-slate-500">{R("Not printed", "인쇄되지 않음")}</span>
                 </h3>
                 <table className="w-full text-xs border-collapse border border-slate-900">
                   <tbody>
+                    {!isDealer && (
+                    <tr className="border-b border-slate-900">
+                      <td className={`w-28 font-bold p-2 border-r border-slate-900 ${(editMode ? ef.mek_category : catOf(reportModalCase)) === 'vigilance' ? 'bg-red-50 text-red-800' : 'bg-slate-100'}`}>{R("MEK review", "MEK 검토 구분")}</td>
+                      <td colSpan={3} className="p-2">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
+                          {MEK_CATEGORIES.map(c => {
+                            const on = (editMode ? ef.mek_category : catOf(reportModalCase)) === c.k
+                            return (
+                              <label key={c.k} className={`flex items-center gap-1 ${editMode ? 'cursor-pointer' : ''} ${on && c.k === 'vigilance' ? 'text-red-700 font-bold' : on ? 'font-bold' : ''}`}>
+                                <input type="radio" name="ef_mek_category" checked={on} readOnly={!editMode} onChange={() => editMode && setEf({ ...ef, mek_category: c.k })} />
+                                <span>{lang === 'ko' ? c.ko : c.en}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                        {['vigilance', 'complaint'].includes(editMode ? ef.mek_category : catOf(reportModalCase)) && (
+                          <p className="text-[11px] font-bold text-rose-700 mt-1">⚠️ {lang === 'ko' ? QM_NOTICE_KO : QM_NOTICE_EN}</p>
+                        )}
+                      </td>
+                    </tr>
+                    )}
+                    {!isDealer && (
+                    <tr className="border-b border-slate-900">
+                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Document No.", "문서번호")}</td>
+                      <td colSpan={3} className="p-2 font-mono">{editMode ? <input type="text" value={ef.mek_doc_no || ''} onChange={e => setEf({ ...ef, mek_doc_no: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.mek_doc_no || '-')}</td>
+                    </tr>
+                    )}
                     <tr className="border-b border-slate-900">
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Linkage", "연계 구분")}</td>
                       <td colSpan={3} className="p-2">

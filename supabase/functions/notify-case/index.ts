@@ -1,6 +1,6 @@
 // =====================================================================
 // Supabase Edge Function: notify-case
-// 고객불만 연계 / 초도불량 건이 생기면 지정한 사람에게 알림 메일을 보냅니다.
+// 의료사고 / 고객불만 연계 / 초도불량 건이 생기면 지정한 사람에게 알림 메일을 보냅니다.
 //
 // * 포털 화면이 서비스 건을 저장한 뒤 { case_id } 로 호출 → 이 함수가 DB를 직접 확인해서
 //   - 고객불만 연계(link_complaint) 인데 아직 알림 안 보낸 건 → 메일 + case_notifications 기록
@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
         badge: '테스트', color: '#64748b', title: '알림 메일이 정상적으로 도착했습니다',
         rows: [['보낸 사람', me?.full_name || user.email || ''], ['받는 사람', to.join(', ')], ['발송 시각', new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })]],
         link: portal,
-        note: '실제 알림은 고객불만 연계 건 또는 초도불량 건이 등록될 때 발송됩니다.',
+        note: '실제 알림은 의료사고·고객불만·초도불량 건이 등록될 때 발송됩니다.',
       }))
       return json({ success: true, sent: ['test'], to })
     }
@@ -95,9 +95,12 @@ Deno.serve(async (req) => {
     if (!sc) return json({ success: false, message: '서비스 건을 찾을 수 없습니다.' })
 
     const sent: string[] = []
+    // 알림 기능 도입(2026-12-04) 전에 접수된 기존 건은 수정해도 메일을 보내지 않음
+    if (String(sc.created_at || '') < '2026-12-03T15:00:00Z') return json({ success: true, sent, skipped: 'before-launch' })
     const { data: done } = await admin.from('case_notifications').select('kind').eq('case_id', sc.id)
     const already = new Set((done || []).map((d: any) => d.kind))
-    const wantComplaint = sc.link_complaint && !already.has('complaint')
+    const wantComplaint = (sc.link_complaint || sc.mek_category === 'complaint') && !already.has('complaint')
+    const wantVig = sc.mek_category === 'vigilance' && !already.has('vigilance')
     const wantEf = sc.early_failure && !already.has('early_failure')
     const mark = async (kind: string) => {
       const { error } = await admin.from('case_notifications').insert({ case_id: sc.id, kind, sent_to: to.join(', ') })
@@ -109,7 +112,7 @@ Deno.serve(async (req) => {
       try { await send(subject, html); sent.push(kind) }
       catch (e) { await unmark(kind); throw e }   // 발송 실패 → 기록 지움 (다음 저장 때 다시 시도)
     }
-    if (!wantComplaint && !wantEf) return json({ success: true, sent })
+    if (!wantComplaint && !wantEf && !wantVig) return json({ success: true, sent })
 
     let dealerName = ''
     if (sc.dealer_code) {
@@ -129,6 +132,13 @@ Deno.serve(async (req) => {
       ['증상', sc.symptom || sc.issue_description || ''],
     ]
 
+    if (wantVig) {
+      await sendOnce('vigilance', `[MEKICS 포털][긴급] 의료사고(부작용) 접수 - ${sc.serial_number || ''} (${sc.case_number || ''})`, mailHtml({
+        badge: '의료사고', color: '#b91c1c', title: '의료사고(Vigilance/부작용) 건이 접수되었습니다.',
+        rows: [...base, ['환자 상태 의료진 의견', sc.medical_opinion || ''], ['문서번호', sc.mek_doc_no || '']], link,
+        note: '부작용 보고 등 안정성 정보 관리 절차(MQP-822)에 따라 경영대리인(품질책임자)에게 보고해 주세요.',
+      }))
+    }
     if (wantEf) {
       await sendOnce('early_failure', `[MEKICS 포털] 초도불량 판정 요청 - ${sc.serial_number || ''} (${sc.case_number || ''})`, mailHtml({
         badge: '초도불량', color: '#d97706', title: '초도불량 건이 접수되었습니다. QA 판정을 부탁드립니다.',
@@ -137,8 +147,9 @@ Deno.serve(async (req) => {
     }
     if (wantComplaint) {
       await sendOnce('complaint', `[MEKICS 포털] 고객불만 연계 건 - ${sc.serial_number || ''} (${sc.case_number || ''})`, mailHtml({
-        badge: '고객불만', color: '#e11d48', title: '고객불만이 연계된 서비스 건이 등록되었습니다.',
-        rows: [...base, ['고객불만 접수번호', sc.complaint_ref || '']], link,
+        badge: '고객불만', color: '#e11d48', title: '고객불만 서비스 건이 등록되었습니다.',
+        rows: [...base, ['고객불만 접수번호', sc.complaint_ref || sc.mek_doc_no || '']], link,
+        note: '고객불만 건은 경영대리인(품질책임자)에게 보고합니다.',
       }))
     }
     return json({ success: true, sent })
