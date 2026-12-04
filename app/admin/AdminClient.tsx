@@ -6,6 +6,7 @@ import { useLang } from '@/app/lib/i18n';
 import { supabase } from '@/app/lib/supabase';
 import { fetchAll } from '@/app/lib/fetchAll';
 import { DealerPicker } from '@/app/components/Dealers';
+import { toAlpha3 } from '@/app/lib/countries';
 import {
   getUserList,
   createUserAccount,
@@ -66,6 +67,44 @@ export default function AdminClient() {
   };
 
   useEffect(() => { loadUsers(); loadDealers(); }, []);
+
+  // 🌐 기존 서비스 건 국가코드 채우기 (국가코드가 빈 건만)
+  //  - 처리 대리점(없으면 장비 출고처)의 국가 → 3자리 코드
+  //  - 대리점 정보가 없는 건은 MSM에서 넘어온 국내 건이므로 KOR
+  //  - 관리자 계정으로 저장 → 수정 이력(누가/언제)에 남음
+  const [fillBusy, setFillBusy] = useState(false);
+  const fillCountryCodes = async () => {
+    setFillBusy(true);
+    try {
+      const cases = await fetchAll<any>((f, to) => supabase.from('service_cases').select('id, serial_number, dealer_code, region').is('country_code', null).order('id').range(f, to));
+      if (cases.length === 0) { alert(t('국가코드가 빈 서비스 건이 없습니다.')); return; }
+      const eqs = await fetchAll<any>((f, to) => supabase.from('equipments').select('serial_number, dealer_code').not('dealer_code', 'is', null).order('serial_number').range(f, to));
+      const eqDealer: Record<string, string> = Object.fromEntries(eqs.map((e: any) => [e.serial_number, e.dealer_code]));
+      const ds = await fetchAll<any>((f, to) => supabase.from('dealers').select('code, country').order('code').range(f, to));
+      const dCountry: Record<string, string> = Object.fromEntries(ds.map((d: any) => [d.code, toAlpha3(d.country)]));
+      const groups: Record<string, string[]> = {};
+      let fromDealer = 0, defaulted = 0, skipped = 0;
+      for (const c of cases) {
+        const dc = c.dealer_code || eqDealer[c.serial_number];
+        let code = dc ? dCountry[dc] : '';
+        if (code) fromDealer++;
+        else if (!dc && c.region !== 'overseas') { code = 'KOR'; defaulted++; }
+        else { skipped++; continue; }
+        (groups[code] ||= []).push(c.id);
+      }
+      const summary = Object.entries(groups).map(([k, v]) => `${k}: ${v.length}${t('건')}`).join('\n');
+      if (!confirm(`${t('국가코드가 빈 서비스 건')} ${cases.length}${t('건')}\n\n${summary}\n\n${t('대리점 국가 기준')} ${fromDealer}${t('건')} / ${t('대리점 정보 없음 → KOR')} ${defaulted}${t('건')}${skipped ? ` / ${t('판단 불가(건너뜀)')} ${skipped}${t('건')}` : ''}\n\n${t('이대로 채우시겠습니까?')}`)) return;
+      let done = 0; const fails: string[] = [];
+      for (const [code, ids] of Object.entries(groups)) {
+        for (let i = 0; i < ids.length; i += 200) {
+          const part = ids.slice(i, i + 200);
+          const { error } = await supabase.from('service_cases').update({ country_code: code }).in('id', part);
+          if (error) fails.push(`${code}: ${error.message}`); else done += part.length;
+        }
+      }
+      alert(`${t('국가코드를 채웠습니다.')} ${done}${t('건')}${fails.length ? `\n\n${t('실패')}:\n${fails.join('\n')}` : ''}`);
+    } finally { setFillBusy(false); }
+  };
 
   // 📧 알림 메일 테스트 발송 (notify-case 함수)
   const [mailBusy, setMailBusy] = useState(false);
@@ -164,6 +203,18 @@ export default function AdminClient() {
           <button type="button" disabled={mailBusy} onClick={sendTestMail}
             className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap">
             {mailBusy ? t("보내는 중…") : t("테스트 메일 보내기")}
+          </button>
+        </section>
+
+        {/* 🌐 기존 건 국가코드 */}
+        <section className="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xl">
+          <div>
+            <h2 className="text-lg font-bold text-white">{t("🌐 기존 서비스 건 국가코드 채우기")}</h2>
+            <p className="text-xs text-slate-400 mt-1">{t("국가코드가 빈 건만 대리점 국가로 채웁니다. 대리점 정보가 없는 건(MSM 국내 건)은 KOR로 채웁니다. 실행 전에 건수를 보여드립니다.")}</p>
+          </div>
+          <button type="button" disabled={fillBusy} onClick={fillCountryCodes}
+            className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap">
+            {fillBusy ? t("처리 중…") : t("국가코드 채우기")}
           </button>
         </section>
 
