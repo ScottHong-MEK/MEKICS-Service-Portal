@@ -1,6 +1,7 @@
 // =====================================================================
 // Supabase Edge Function: notify-case
-// 의료사고 / 고객불만 연계 / 초도불량 건이 생기면 지정한 사람에게 알림 메일을 보냅니다.
+// 의료사고 / 고객불만 / 초도불량 서비스 건, 고객불만·MR 문서 접수 시 지정한 사람에게 알림 메일을 보냅니다.
+// * { doc_id } 로 호출 → 고객불만 문서 등록, MR 접수(작성중 제외) 시 1회 메일 + doc_notifications 기록
 //
 // * 포털 화면이 서비스 건을 저장한 뒤 { case_id } 로 호출 → 이 함수가 DB를 직접 확인해서
 //   - 고객불만 연계(link_complaint) 인데 아직 알림 안 보낸 건 → 메일 + case_notifications 기록
@@ -83,12 +84,43 @@ Deno.serve(async (req) => {
         badge: '테스트', color: '#64748b', title: '알림 메일이 정상적으로 도착했습니다',
         rows: [['보낸 사람', me?.full_name || user.email || ''], ['받는 사람', to.join(', ')], ['발송 시각', new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })]],
         link: portal,
-        note: '실제 알림은 의료사고·고객불만·초도불량 건이 등록될 때 발송됩니다.',
+        note: '실제 알림은 의료사고·고객불만·초도불량 서비스 건, 고객불만·MR 접수 시 발송됩니다.',
       }))
       return json({ success: true, sent: ['test'], to })
     }
 
-    // 3) 서비스 건 알림
+    // 3) 고객불만 / MR 문서 접수 알림
+    if (body.doc_id) {
+      const { data: doc } = await admin.from('linked_docs').select('*').eq('id', String(body.doc_id)).maybeSingle()
+      if (!doc) return json({ success: false, message: '문서를 찾을 수 없습니다.' })
+      // 알림 기능 도입 전 문서, 작성 중인 MR 은 제외
+      if (String(doc.created_at || '') < '2026-12-04T08:00:00Z') return json({ success: true, sent: [], skipped: 'before-launch' })
+      const kind = doc.doc_type === 'mr' ? 'mr' : 'complaint'
+      if (kind === 'mr' && (doc.status === '작성중' || !String(doc.title || '').trim())) return json({ success: true, sent: [], skipped: 'draft' })
+      const { error: markErr } = await admin.from('doc_notifications').insert({ doc_id: doc.id, kind, sent_to: to.join(', ') })
+      if (markErr) return json({ success: true, sent: [] })   // 이미 보낸 문서
+      const { count } = await admin.from('service_case_links').select('case_id', { count: 'exact', head: true }).eq('doc_id', doc.id)
+      const isMr = kind === 'mr'
+      try {
+        await send(`[MEKICS 포털] ${isMr ? 'MR 접수' : '고객불만 접수'} - ${doc.doc_no || ''} ${doc.title || ''}`.trim(), mailHtml({
+          badge: isMr ? 'MR 접수' : '고객불만 접수', color: isMr ? '#7c3aed' : '#e11d48',
+          title: isMr ? 'MR(Modification Request)이 접수되었습니다.' : '고객불만이 접수되었습니다.',
+          rows: [
+            [isMr ? 'MR 번호' : '고객불만 접수번호', doc.doc_no || ''], ['제목', doc.title || ''], ['상태', doc.status || ''],
+            ['일자', doc.doc_date || String(doc.created_at || '').slice(0, 10)], ['작성자', doc.form?.writer_name || ''],
+            ['내용', doc.summary || doc.form?.content || ''], ['연계 서비스 건', `${count || 0}건`],
+          ],
+          link: `${portal}?doc=${encodeURIComponent(doc.id)}`,
+          note: isMr ? 'MR은 월요일 품질회의에서 검토합니다.' : '고객불만 건은 경영대리인(품질책임자)에게 보고합니다.',
+        }))
+      } catch (e) {
+        await admin.from('doc_notifications').delete().eq('doc_id', doc.id).eq('kind', kind)
+        throw e
+      }
+      return json({ success: true, sent: [kind] })
+    }
+
+    // 4) 서비스 건 알림
     const caseId = String(body.case_id || '')
     if (!caseId) return json({ success: false, message: 'case_id 가 없습니다.' })
     const { data: sc } = await admin.from('service_cases').select('*').eq('id', caseId).maybeSingle()
