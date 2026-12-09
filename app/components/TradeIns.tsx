@@ -16,11 +16,13 @@ const BUCKET = 'trade-in-photos'
 const MAX_FILE_MB = 20
 
 export type TradeInPolicy = { id: string; year: number; old_model: string; new_model: string; price: number; note: string | null; active: boolean; sort: number }
-export type TradeInPhoto = { name: string; path: string; size: number; type: string }
+export type PhotoKind = 'label' | 'install'
+export type TradeInPhoto = { name: string; path: string; size: number; type: string; kind?: PhotoKind }
+const kindOf = (p: TradeInPhoto): PhotoKind => p.kind || 'label'
 export type TradeIn = {
   id: string; case_no: string; policy_id: string | null; year: number
   old_model: string; old_sn: string; new_model: string; new_sn: string; price: number | null
-  dealer_code: string | null; dealer_name: string | null; hospital_name: string; delivery_date: string | null
+  dealer_code: string | null; dealer_name: string | null; requester: string | null; hospital_name: string; delivery_date: string | null
   photos: TradeInPhoto[]; note: string | null
   created_at: string; created_by: string | null; updated_at: string | null; updated_by: string | null
 }
@@ -43,11 +45,11 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
   const [f, setF0] = useState({
     old_model: initial?.old_model || '', old_sn: initial?.old_sn || '',
     new_model: initial?.new_model || '', new_sn: initial?.new_sn || '',
-    dealer_code: initial?.dealer_code || '', hospital_name: initial?.hospital_name || '',
+    dealer_code: initial?.dealer_code || '', requester: initial?.requester || '', hospital_name: initial?.hospital_name || '',
     delivery_date: initial?.delivery_date || '', note: initial?.note || '',
   })
   const [photos, setPhotos] = useState<TradeInPhoto[]>(initial?.photos || [])
-  const [newFiles, setNewFiles] = useState<File[]>([])
+  const [newFiles, setNewFiles] = useState<Record<PhotoKind, File[]>>({ label: [], install: [] })
   const [removed, setRemoved] = useState<string[]>([])
   const [urls, setUrls] = useState<Record<string, string>>({})
   const [dup, setDup] = useState<string | null>(null)
@@ -78,11 +80,12 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
 
   const close = () => { if (!dirty || confirm(t('저장하지 않은 내용이 있습니다. 닫을까요?'))) onClose() }
 
-  const pickFiles = (list: File[]) => {
+  const pickFiles = (kind: PhotoKind, list: File[]) => {
     const big = list.filter(x => x.size > MAX_FILE_MB * 1048576)
     if (big.length) alert(`${t('파일 1개당')} ${MAX_FILE_MB}MB ${t('까지 올릴 수 있습니다.')}\n${big.map(x => x.name).join(', ')}`)
-    setNewFiles(list.filter(x => x.size <= MAX_FILE_MB * 1048576)); setDirty(true)
+    setNewFiles(prev => ({ ...prev, [kind]: list.filter(x => x.size <= MAX_FILE_MB * 1048576) })); setDirty(true)
   }
+  const countOf = (kind: PhotoKind) => photos.filter(p => kindOf(p) === kind).length + newFiles[kind].length
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -93,15 +96,16 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
     if (!f.new_model || !policy) missing.push(t('보상판매 장비 모델'))
     if (!newSn) missing.push(t('보상판매 장비 S/N'))
     if (!f.dealer_code) missing.push(t('대리점'))
+    if (!f.requester.trim()) missing.push(t('요청 담당자'))
     if (!f.hospital_name.trim()) missing.push(t('병원명'))
-    if (photos.length + newFiles.length === 0) missing.push(t('라벨 제거 사진'))
+    if (countOf('label') === 0) missing.push(t('라벨 제거 사진'))
     if (missing.length) return alert(`${t('필수 입력 항목을 확인해 주세요')}:\n- ${missing.join('\n- ')}`)
     if (dup) return alert(`${t('이미 보상판매로 등록된 기존 장비 S/N 입니다')}: ${dup}`)
     setSaving(true)
     try {
       const base = {
         policy_id: policy!.id, year, old_model: f.old_model, old_sn: oldSn, new_model: f.new_model, new_sn: newSn,
-        price: policy!.price, dealer_code: f.dealer_code, dealer_name: dealers[f.dealer_code] || null,
+        price: policy!.price, dealer_code: f.dealer_code, dealer_name: dealers[f.dealer_code] || null, requester: f.requester.trim(),
         hospital_name: f.hospital_name.trim(), delivery_date: f.delivery_date || null, note: f.note.trim() || null,
       }
       let id = initial?.id
@@ -111,12 +115,12 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
         id = data.id
       }
       const uploaded: TradeInPhoto[] = []
-      for (const file of newFiles) {
+      for (const [kind, file] of [...newFiles.label.map(x => ['label', x] as const), ...newFiles.install.map(x => ['install', x] as const)]) {
         const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)
         const path = `${oldSn}/${id}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`
         const { error } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || undefined })
         if (error) throw new Error(`${file.name}: ${error.message}`)
-        uploaded.push({ name: file.name, path, size: file.size, type: file.type })
+        uploaded.push({ name: file.name, path, size: file.size, type: file.type, kind })
       }
       if (removed.length) await supabase.storage.from(BUCKET).remove(removed)
       const { error } = await supabase.from('trade_ins').update({ ...base, photos: [...photos, ...uploaded] }).eq('id', id)
@@ -202,10 +206,14 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
 
         {/* 대리점 / 병원 */}
         <div className={sec}>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className={label}>{t('대리점')} <Req /></label>
               <DealerPicker dealers={dealers} value={f.dealer_code} onChange={code => setF({ dealer_code: code })} className={input} placeholder={t('대리점 이름 또는 코드로 검색')} />
+            </div>
+            <div>
+              <label className={label}>{t('요청 담당자')} <Req /></label>
+              <input value={f.requester} onChange={e => setF({ requester: e.target.value })} className={input} placeholder={t('대리점에서 요청한 사람')} />
             </div>
             <div>
               <label className={label}>{t('병원명')} <Req /></label>
@@ -220,29 +228,32 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
         </div>
 
         {/* 사진 */}
-        <div className="space-y-2">
-          <label className="block font-bold text-slate-700">{t('라벨 제거 사진')} <Req /></label>
-          <p className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-800">
-            📷 {t('기존 장비의 시리얼 라벨을 제거한 뒤, 라벨을 제거한 장비와 떼어낸 시리얼 라벨이 함께 나오도록 사진을 찍어 올려 주세요.')}
-          </p>
-          {photos.length > 0 && (
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-              {photos.map(p => (
-                <div key={p.path} className="relative border border-slate-200 rounded-lg overflow-hidden bg-slate-50">
-                  {urls[p.path]
-                    ? (p.type.startsWith('image/') ? <a href={urls[p.path]} target="_blank" rel="noreferrer"><img src={urls[p.path]} alt={p.name} className="w-full h-24 object-cover" /></a>
-                      : <a href={urls[p.path]} target="_blank" rel="noreferrer" className="block p-2 text-xs text-blue-700 truncate">📄 {p.name}</a>)
-                    : <div className="h-24 animate-pulse bg-slate-100" />}
-                  <button type="button" onClick={() => { setPhotos(photos.filter(x => x.path !== p.path)); setRemoved([...removed, p.path]); setDirty(true) }}
-                    className="absolute top-1 right-1 bg-white/90 hover:bg-rose-600 hover:text-white text-rose-600 rounded px-1.5 text-xs font-bold">✕</button>
-                </div>
-              ))}
-            </div>
-          )}
-          <input type="file" multiple accept="image/*,.pdf" onChange={e => pickFiles(Array.from(e.target.files || []))}
-            className="w-full text-xs border-2 border-dashed border-slate-200 rounded-xl p-2" />
-          {newFiles.length > 0 && <p className="text-xs text-blue-600">{t('추가할 파일')}: {newFiles.map(x => x.name).join(', ')}</p>}
-        </div>
+        {([
+          { kind: 'label' as PhotoKind, title: t('라벨 제거 사진'), required: true, hint: t('기존 장비의 시리얼 라벨을 제거한 뒤, 라벨을 제거한 장비와 떼어낸 시리얼 라벨이 함께 나오도록 사진을 찍어 올려 주세요.') },
+          { kind: 'install' as PhotoKind, title: t('설치확인서'), required: false, hint: t('보상판매 장비의 설치확인서를 휴대폰 사진이나 스캔본으로 올려 주세요.') },
+        ]).map(sec => (
+          <div key={sec.kind} className="space-y-2">
+            <label className="block font-bold text-slate-700">{sec.title} {sec.required && <Req />}</label>
+            <p className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-800">📷 {sec.hint}</p>
+            {photos.some(p => kindOf(p) === sec.kind) && (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {photos.filter(p => kindOf(p) === sec.kind).map(p => (
+                  <div key={p.path} className="relative border border-slate-200 rounded-lg overflow-hidden bg-slate-50">
+                    {urls[p.path]
+                      ? (p.type.startsWith('image/') ? <a href={urls[p.path]} target="_blank" rel="noreferrer"><img src={urls[p.path]} alt={p.name} className="w-full h-24 object-cover" /></a>
+                        : <a href={urls[p.path]} target="_blank" rel="noreferrer" className="block p-2 text-xs text-blue-700 truncate">📄 {p.name}</a>)
+                      : <div className="h-24 animate-pulse bg-slate-100" />}
+                    <button type="button" onClick={() => { setPhotos(photos.filter(x => x.path !== p.path)); setRemoved([...removed, p.path]); setDirty(true) }}
+                      className="absolute top-1 right-1 bg-white/90 hover:bg-rose-600 hover:text-white text-rose-600 rounded px-1.5 text-xs font-bold">✕</button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <input type="file" multiple accept="image/*,.pdf" onChange={e => pickFiles(sec.kind, Array.from(e.target.files || []))}
+              className="w-full text-xs border-2 border-dashed border-slate-200 rounded-xl p-2" />
+            {newFiles[sec.kind].length > 0 && <p className="text-xs text-blue-600">{t('추가할 파일')}: {newFiles[sec.kind].map(x => x.name).join(', ')}</p>}
+          </div>
+        ))}
 
         {initial && (
           <p className="text-[11px] text-slate-400">
@@ -358,7 +369,7 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
   const list = useMemo(() => {
     const k = q.trim().toLowerCase()
     return rows.filter(r => (year === 'all' || r.year === year) &&
-      (!k || [r.case_no, r.old_sn, r.new_sn, r.old_model, r.new_model, r.dealer_name, r.hospital_name].some(x => (x || '').toLowerCase().includes(k))))
+      (!k || [r.case_no, r.old_sn, r.new_sn, r.old_model, r.new_model, r.dealer_name, r.requester, r.hospital_name].some(x => (x || '').toLowerCase().includes(k))))
   }, [rows, year, q])
 
   // 현황: 기존 → 보상판매 모델 조합별 / 대리점별
@@ -377,9 +388,9 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
   const exportExcel = () => {
     const data = list.map(r => ({
       [t('접수번호')]: r.case_no, [t('등록일')]: r.created_at.slice(0, 10),
-      [t('대리점')]: r.dealer_name || '', [t('병원명')]: r.hospital_name,
+      [t('대리점')]: r.dealer_name || '', [t('요청 담당자')]: r.requester || '', [t('병원명')]: r.hospital_name,
       [t('기존 모델')]: r.old_model, [t('기존 S/N')]: r.old_sn, [t('보상판매 모델')]: r.new_model, [t('보상판매 S/N')]: r.new_sn,
-      [t('공급가(원, VAT 별도)')]: r.price ?? '', [t('납품일')]: r.delivery_date || '', [t('사진')]: (r.photos || []).length, [t('비고')]: r.note || '',
+      [t('공급가(원, VAT 별도)')]: r.price ?? '', [t('납품일')]: r.delivery_date || '', [t('라벨 제거 사진')]: (r.photos || []).filter(p => kindOf(p) === 'label').length, [t('설치확인서')]: (r.photos || []).filter(p => kindOf(p) === 'install').length, [t('비고')]: r.note || '',
       [t('등록자')]: userNames[r.created_by || ''] || '',
     }))
     const ws = XLSX.utils.json_to_sheet(data)
@@ -440,23 +451,24 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
               <thead className="bg-slate-100 text-slate-700">
                 <tr>
                   <th className="p-3">{t('접수번호')}</th><th className="p-3">{t('등록일')}</th><th className="p-3">{t('대리점')}</th><th className="p-3">{t('병원명')}</th>
-                  <th className="p-3">{t('기존 장비')}</th><th className="p-3">{t('보상판매 장비')}</th><th className="p-3 text-right">{t('공급가(원, VAT 별도)')}</th><th className="p-3">{t('납품일')}</th><th className="p-3">{t('사진')}</th>
+                  <th className="p-3">{t('기존 장비')}</th><th className="p-3">{t('보상판매 장비')}</th><th className="p-3 text-right">{t('공급가(원, VAT 별도)')}</th><th className="p-3">{t('납품일')}</th><th className="p-3">{t('사진')}</th><th className="p-3">{t('설치확인서')}</th>
                 </tr>
               </thead>
               <tbody>
-                {loading && <tr><td colSpan={9} className="p-6 text-center text-slate-400">{t('불러오는 중...')}</td></tr>}
-                {!loading && list.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-slate-400">{t('등록된 보상판매 건이 없습니다.')}</td></tr>}
+                {loading && <tr><td colSpan={10} className="p-6 text-center text-slate-400">{t('불러오는 중...')}</td></tr>}
+                {!loading && list.length === 0 && <tr><td colSpan={10} className="p-6 text-center text-slate-400">{t('등록된 보상판매 건이 없습니다.')}</td></tr>}
                 {list.map(r => (
                   <tr key={r.id} onClick={() => setEditor({ initial: r })} className="border-t border-slate-100 hover:bg-blue-50 cursor-pointer">
                     <td className="p-3 font-mono font-bold">{r.case_no}</td>
                     <td className="p-3 font-mono">{r.created_at.slice(0, 10)}</td>
-                    <td className="p-3 max-w-[160px] truncate">{r.dealer_name || '-'}</td>
+                    <td className="p-3 max-w-[160px] truncate">{r.dealer_name || '-'}{r.requester && <span className="text-slate-400 text-xs"> · {r.requester}</span>}</td>
                     <td className="p-3 max-w-[200px] truncate">{r.hospital_name}</td>
                     <td className="p-3"><span className="font-bold">{r.old_model}</span> <span className="font-mono text-slate-500">{r.old_sn}</span></td>
                     <td className="p-3"><span className="font-bold">{r.new_model}</span> <span className="font-mono text-slate-500">{r.new_sn}</span></td>
                     <td className="p-3 text-right font-mono">{won(r.price)}</td>
                     <td className="p-3 font-mono">{r.delivery_date || '-'}</td>
-                    <td className="p-3">{(r.photos || []).length ? `📷 ${r.photos.length}` : <span className="text-rose-500 text-xs font-bold">{t('없음')}</span>}</td>
+                    <td className="p-3">{(r.photos || []).filter(p => kindOf(p) === 'label').length ? `📷 ${(r.photos || []).filter(p => kindOf(p) === 'label').length}` : <span className="text-rose-500 text-xs font-bold">{t('없음')}</span>}</td>
+                    <td className="p-3">{(r.photos || []).some(p => kindOf(p) === 'install') ? '🧾 O' : <span className="text-slate-400 text-xs">-</span>}</td>
                   </tr>
                 ))}
               </tbody>

@@ -93,3 +93,6 @@ create policy trade_in_photos_delete on storage.objects for delete to authentica
 
 -- 연도별 공급가는 포털 화면에서 입력 (금액은 저장소에 두지 않음)
 
+
+-- 2026-12-09: 요청 담당자
+alter table public.trade_ins add column if not exists requester text;
