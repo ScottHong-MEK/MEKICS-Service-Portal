@@ -98,6 +98,7 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
     if (!f.dealer_code) missing.push(t('대리점'))
     if (!f.requester.trim()) missing.push(t('요청 담당자'))
     if (!f.hospital_name.trim()) missing.push(t('병원명'))
+    if (countOf('install') === 0) missing.push(t('설치확인서'))
     if (countOf('label') === 0) missing.push(t('라벨 제거 사진'))
     if (missing.length) return alert(`${t('필수 입력 항목을 확인해 주세요')}:\n- ${missing.join('\n- ')}`)
     if (dup) return alert(`${t('이미 보상판매로 등록된 기존 장비 S/N 입니다')}: ${dup}`)
@@ -229,8 +230,8 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
 
         {/* 사진 */}
         {([
+          { kind: 'install' as PhotoKind, title: t('설치확인서'), required: true, hint: t('보상판매 장비의 설치확인서를 휴대폰 사진이나 스캔본으로 올려 주세요.') },
           { kind: 'label' as PhotoKind, title: t('라벨 제거 사진'), required: true, hint: t('기존 장비의 시리얼 라벨을 제거한 뒤, 라벨을 제거한 장비와 떼어낸 시리얼 라벨이 함께 나오도록 사진을 찍어 올려 주세요.') },
-          { kind: 'install' as PhotoKind, title: t('설치확인서'), required: false, hint: t('보상판매 장비의 설치확인서를 휴대폰 사진이나 스캔본으로 올려 주세요.') },
         ]).map(sec => (
           <div key={sec.kind} className="space-y-2">
             <label className="block font-bold text-slate-700">{sec.title} {sec.required && <Req />}</label>
