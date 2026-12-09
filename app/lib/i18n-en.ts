@@ -982,4 +982,7 @@ export const en: Record<string, string> = {
   "보상판매 S/N": "New S/N",
   "부가세 별도": "VAT excluded",
   "공급가(원, VAT 별도)": "Supply price (KRW, excl. VAT)",
+  "보상판매 기준이 없습니다. 기준표를 먼저 등록해 주세요.": "No trade-in policy. Add it to the policy table first.",
+  "기존 모델, 보상판매 모델, 공급가를 모두 입력해 주세요.": "Enter old model, new model and supply price.",
+  "기존 모델과 보상판매 모델 조합별 공급가(부가세 별도)입니다. 등록 화면에서는 이 표에 있는 조합만 선택할 수 있습니다. 가격을 바꿔도 이미 등록된 건의 금액은 바뀌지 않습니다.": "Supply prices (excl. VAT) by old/new model pair. Only these pairs can be selected when registering. Changing a price does not change records already registered.",
 }

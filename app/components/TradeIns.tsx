@@ -38,10 +38,8 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
   onClose: () => void; onSaved: () => void
 }) {
   const { t } = useLang()
-  const years = Array.from(new Set(policies.map(p => p.year))).sort((a, b) => b - a)
-  // 기본: 기준표에 있는 가장 최근 연도 (다음 연도 기준이 등록되어 있으면 그 연도)
-  const defaultYear = initial?.year || years[0] || thisYear()
-  const [year, setYear] = useState<number>(defaultYear)
+  // 등록 연도 (현황 집계용) — 기준표는 연도 구분 없이 하나
+  const year = initial?.year || thisYear()
   const [f, setF0] = useState({
     old_model: initial?.old_model || '', old_sn: initial?.old_sn || '',
     new_model: initial?.new_model || '', new_sn: initial?.new_sn || '',
@@ -58,7 +56,7 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
   const setF = (p: Partial<typeof f>) => { setF0(prev => ({ ...prev, ...p })); setDirty(true) }
 
   // 기준표: 선택한 연도의 사용 중인 항목 (수정 중인 건의 기존 조합은 비활성이어도 보이게)
-  const yearPolicies = policies.filter(p => p.year === year && (p.active || p.id === initial?.policy_id))
+  const yearPolicies = policies.filter(p => p.active || p.id === initial?.policy_id)
   const oldModels = Array.from(new Set(yearPolicies.map(p => p.old_model)))
   const newOptions = yearPolicies.filter(p => p.old_model === f.old_model)
   const policy = newOptions.find(p => p.new_model === f.new_model) || null
@@ -157,13 +155,7 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
           <button type="button" onClick={close} className="text-slate-500 hover:text-slate-900 border border-slate-200 rounded-lg px-3 py-1 text-sm font-bold">{t('닫기')} ✕</button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-slate-600">{t('적용 기준 연도')}</span>
-          <select value={year} onChange={e => { setYear(Number(e.target.value)); setF({ old_model: '', new_model: '' }) }} className="border border-slate-300 rounded-lg px-2 py-1 font-bold">
-            {(years.length ? years : [year]).map(y => <option key={y} value={y}>{y}</option>)}
-          </select>
-          {!yearPolicies.length && <span className="text-xs text-rose-600 font-bold">{t('이 연도의 보상판매 기준이 없습니다. 기준표를 먼저 등록해 주세요.')}</span>}
-        </div>
+        {!yearPolicies.length && <p className="text-xs text-rose-600 font-bold">{t('보상판매 기준이 없습니다. 기준표를 먼저 등록해 주세요.')}</p>}
 
         {/* 기존 장비 */}
         <div className={sec}>
@@ -276,15 +268,15 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
 // ------------------------------------------------------------------
 function PolicyManager({ policies, isAdmin, onChanged }: { policies: TradeInPolicy[]; isAdmin?: boolean; onChanged: () => void }) {
   const { t } = useLang()
-  const [draft, setDraft] = useState({ year: String(thisYear() + 1), old_model: '', new_model: '', price: '', note: '' })
-  const sorted = [...policies].sort((a, b) => b.year - a.year || a.sort - b.sort || a.old_model.localeCompare(b.old_model))
+  const [draft, setDraft] = useState({ old_model: '', new_model: '', price: '', note: '' })
+  const sorted = [...policies].sort((a, b) => a.sort - b.sort || a.old_model.localeCompare(b.old_model))
 
   const add = async () => {
     const price = Number(draft.price.replace(/[^0-9]/g, ''))
-    if (!draft.year || !draft.old_model.trim() || !draft.new_model.trim() || !price) return alert(t('연도, 기존 모델, 보상판매 모델, 공급가를 모두 입력해 주세요.'))
+    if (!draft.old_model.trim() || !draft.new_model.trim() || !price) return alert(t('기존 모델, 보상판매 모델, 공급가를 모두 입력해 주세요.'))
     const { error } = await supabase.from('trade_in_policies').insert([{
-      year: Number(draft.year), old_model: draft.old_model.trim(), new_model: draft.new_model.trim(), price, note: draft.note.trim() || null,
-      sort: (policies.filter(p => p.year === Number(draft.year)).length + 1) * 10,
+      year: 0, old_model: draft.old_model.trim(), new_model: draft.new_model.trim(), price, note: draft.note.trim() || null,
+      sort: (Math.max(0, ...policies.map(p => p.sort)) + 10),
     }])
     if (error) return alert(`${t('저장 실패')}: ${error.message}`)
     setDraft({ ...draft, old_model: '', new_model: '', price: '', note: '' }); onChanged()
@@ -294,33 +286,22 @@ function PolicyManager({ policies, isAdmin, onChanged }: { policies: TradeInPoli
     if (error) return alert(`${t('저장 실패')}: ${error.message}`)
     onChanged()
   }
-  const copyYear = async (from: number) => {
-    const to = Number(prompt(t('복사해서 만들 연도를 입력해 주세요 (공급가는 복사 후 수정)'), String(from + 1)) || 0)
-    if (!to) return
-    const rows = policies.filter(p => p.year === from).map(p => ({ year: to, old_model: p.old_model, new_model: p.new_model, price: p.price, note: p.note, sort: p.sort, active: p.active }))
-    const { error } = await supabase.from('trade_in_policies').upsert(rows, { onConflict: 'year,old_model,new_model', ignoreDuplicates: true })
-    if (error) return alert(`${t('저장 실패')}: ${error.message}`)
-    onChanged()
-  }
-  const years = Array.from(new Set(policies.map(p => p.year))).sort((a, b) => b - a)
   const cell = 'border border-slate-300 rounded px-2 py-1 w-full'
 
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 flex-wrap">
-        <p className="text-xs text-slate-500">{t('기존 모델과 보상판매 모델 조합별 공급가입니다. 등록 화면에서는 이 표에 있는 조합만 선택할 수 있습니다.')}</p>
-        {isAdmin && years.map(y => <button key={y} onClick={() => copyYear(y)} className="text-xs border border-slate-300 rounded px-2 py-1 font-bold hover:bg-slate-50">{y}{t('년 기준 복사')}</button>)}
+        <p className="text-xs text-slate-500">{t('기존 모델과 보상판매 모델 조합별 공급가(부가세 별도)입니다. 등록 화면에서는 이 표에 있는 조합만 선택할 수 있습니다. 가격을 바꿔도 이미 등록된 건의 금액은 바뀌지 않습니다.')}</p>
       </div>
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full text-left text-sm whitespace-nowrap">
           <thead className="bg-slate-100 text-slate-700">
-            <tr><th className="p-2">{t('연도')}</th><th className="p-2">{t('기존 모델')}</th><th className="p-2">{t('보상판매 모델')}</th><th className="p-2 text-right">{t('공급가(원, VAT 별도)')}</th><th className="p-2">{t('비고')}</th><th className="p-2">{t('사용')}</th></tr>
+            <tr><th className="p-2">{t('기존 모델')}</th><th className="p-2">{t('보상판매 모델')}</th><th className="p-2 text-right">{t('공급가(원, VAT 별도)')}</th><th className="p-2">{t('비고')}</th><th className="p-2">{t('사용')}</th></tr>
           </thead>
           <tbody>
             {sorted.map(p => (
               <tr key={p.id} className={`border-t border-slate-100 ${p.active ? '' : 'text-slate-400'}`}>
-                <td className="p-2 font-bold">{p.year}</td>
-                <td className="p-2">{p.old_model}</td>
+                <td className="p-2 font-bold">{p.old_model}</td>
                 <td className="p-2">{p.new_model}</td>
                 <td className="p-2 text-right font-mono">
                   {isAdmin ? <input defaultValue={p.price} onBlur={e => { const v = Number(e.target.value.replace(/[^0-9]/g, '')); if (v && v !== p.price) update(p, { price: v }) }} className={`${cell} text-right w-28`} /> : won(p.price)}
@@ -331,7 +312,6 @@ function PolicyManager({ policies, isAdmin, onChanged }: { policies: TradeInPoli
             ))}
             {isAdmin && (
               <tr className="border-t-2 border-slate-200 bg-slate-50">
-                <td className="p-2"><input value={draft.year} onChange={e => setDraft({ ...draft, year: e.target.value })} className={`${cell} w-20`} /></td>
                 <td className="p-2"><input value={draft.old_model} onChange={e => setDraft({ ...draft, old_model: e.target.value })} placeholder="MP1300" className={cell} /></td>
                 <td className="p-2"><input value={draft.new_model} onChange={e => setDraft({ ...draft, new_model: e.target.value })} placeholder="MP12" className={cell} /></td>
                 <td className="p-2"><input value={draft.price} onChange={e => setDraft({ ...draft, price: e.target.value })} placeholder="1000000" className={`${cell} text-right w-28`} /></td>
@@ -374,7 +354,7 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
   }
   useEffect(() => { load() }, [])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const years = useMemo(() => Array.from(new Set([thisYear(), ...rows.map(r => r.year), ...policies.map(p => p.year)])).sort((a, b) => b - a), [rows, policies])
+  const years = useMemo(() => Array.from(new Set([thisYear(), ...rows.map(r => r.year)])).sort((a, b) => b - a), [rows])
   const list = useMemo(() => {
     const k = q.trim().toLowerCase()
     return rows.filter(r => (year === 'all' || r.year === year) &&
@@ -396,7 +376,7 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
 
   const exportExcel = () => {
     const data = list.map(r => ({
-      [t('접수번호')]: r.case_no, [t('적용 연도')]: r.year, [t('등록일')]: r.created_at.slice(0, 10),
+      [t('접수번호')]: r.case_no, [t('등록일')]: r.created_at.slice(0, 10),
       [t('대리점')]: r.dealer_name || '', [t('병원명')]: r.hospital_name,
       [t('기존 모델')]: r.old_model, [t('기존 S/N')]: r.old_sn, [t('보상판매 모델')]: r.new_model, [t('보상판매 S/N')]: r.new_sn,
       [t('공급가(원, VAT 별도)')]: r.price ?? '', [t('납품일')]: r.delivery_date || '', [t('사진')]: (r.photos || []).length, [t('비고')]: r.note || '',
