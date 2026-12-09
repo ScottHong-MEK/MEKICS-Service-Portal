@@ -102,3 +102,6 @@ insert into public.trade_in_policies (year, old_model, new_model, price, note, s
   (2026, 'MP800',   'MP800W',         800000, '''13~''19년 장비, 2026년 6월까지 한정', 50),
   (2026, 'MP800',   'MP10',           750000, '''13~''19년 장비', 51)
 on conflict (year, old_model, new_model) do nothing;
+
+-- 2026-12-09: 요청 담당자
+alter table public.trade_ins add column if not exists requester text;
