@@ -39,7 +39,8 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
 }) {
   const { t } = useLang()
   const years = Array.from(new Set(policies.map(p => p.year))).sort((a, b) => b - a)
-  const defaultYear = initial?.year || (years.includes(thisYear()) ? thisYear() : years[0] || thisYear())
+  // 기본: 기준표에 있는 가장 최근 연도 (다음 연도 기준이 등록되어 있으면 그 연도)
+  const defaultYear = initial?.year || years[0] || thisYear()
   const [year, setYear] = useState<number>(defaultYear)
   const [f, setF0] = useState({
     old_model: initial?.old_model || '', old_sn: initial?.old_sn || '',
@@ -357,7 +358,7 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
   const [policies, setPolicies] = useState<TradeInPolicy[]>([])
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState<'list' | 'policy'>('list')
-  const [year, setYear] = useState<number | 'all'>(thisYear())
+  const [year, setYear] = useState<number | 'all'>('all')
   const [q, setQ] = useState('')
   const [editor, setEditor] = useState<{ initial?: TradeIn | null } | null>(null)
 
