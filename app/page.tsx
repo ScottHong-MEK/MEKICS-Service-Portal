@@ -10,6 +10,7 @@ import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { MrFormModal, isTempMrNo } from './components/MrForm'
 import { CommentThread } from './components/Comments'
+import CaseMedia from './components/CaseMedia'
 import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
@@ -3610,9 +3611,7 @@ const handleLogin = async (e: React.FormEvent) => {
                               <span>{isDriveUrl(u) ? '📁 Google Drive' : '🔗'}</span><span className="truncate print:whitespace-normal">{u}</span>
                             </a>
                           </div>
-                        ) : isVideoUrl(u)
-                          ? <video src={u} controls preload="metadata" className="w-full h-36 object-contain bg-black" />
-                          : <a href={u} target="_blank" rel="noreferrer"><img src={u} alt={`photo ${i + 1}`} loading="lazy" className="w-full h-36 object-cover" /></a>}
+                        ) : <CaseMedia url={u} index={i} />}
                         {editMode && reportModalCase.qa_status !== 'approved' && (
                           <button onClick={() => removeCaseMedia(u)} className="absolute top-1 right-1 bg-white/90 hover:bg-rose-600 hover:text-white text-rose-600 rounded px-1.5 text-xs font-bold print:hidden" title={t("삭제")}>✕</button>
                         )}
