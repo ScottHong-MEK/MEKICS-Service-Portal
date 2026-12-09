@@ -201,7 +201,7 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
           </div>
           {policy && (
             <p className="bg-blue-50 border border-blue-200 rounded-lg p-2.5 text-xs text-blue-800">
-              {t('보상판매 공급가')}: <b className="text-base">{won(policy.price)}{t('원')}</b>
+              {t('보상판매 공급가')}: <b className="text-base">{won(policy.price)}{t('원')}</b> <span className="text-blue-600">({t('부가세 별도')})</span>
               {policy.note && <span className="text-blue-600"> · {policy.note}</span>}
             </p>
           )}
@@ -313,7 +313,7 @@ function PolicyManager({ policies, isAdmin, onChanged }: { policies: TradeInPoli
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full text-left text-sm whitespace-nowrap">
           <thead className="bg-slate-100 text-slate-700">
-            <tr><th className="p-2">{t('연도')}</th><th className="p-2">{t('기존 모델')}</th><th className="p-2">{t('보상판매 모델')}</th><th className="p-2 text-right">{t('공급가(원)')}</th><th className="p-2">{t('비고')}</th><th className="p-2">{t('사용')}</th></tr>
+            <tr><th className="p-2">{t('연도')}</th><th className="p-2">{t('기존 모델')}</th><th className="p-2">{t('보상판매 모델')}</th><th className="p-2 text-right">{t('공급가(원, VAT 별도)')}</th><th className="p-2">{t('비고')}</th><th className="p-2">{t('사용')}</th></tr>
           </thead>
           <tbody>
             {sorted.map(p => (
@@ -398,7 +398,7 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
       [t('접수번호')]: r.case_no, [t('적용 연도')]: r.year, [t('등록일')]: r.created_at.slice(0, 10),
       [t('대리점')]: r.dealer_name || '', [t('병원명')]: r.hospital_name,
       [t('기존 모델')]: r.old_model, [t('기존 S/N')]: r.old_sn, [t('보상판매 모델')]: r.new_model, [t('보상판매 S/N')]: r.new_sn,
-      [t('공급가(원)')]: r.price ?? '', [t('납품일')]: r.delivery_date || '', [t('사진')]: (r.photos || []).length, [t('비고')]: r.note || '',
+      [t('공급가(원, VAT 별도)')]: r.price ?? '', [t('납품일')]: r.delivery_date || '', [t('사진')]: (r.photos || []).length, [t('비고')]: r.note || '',
       [t('등록자')]: userNames[r.created_by || ''] || '',
     }))
     const ws = XLSX.utils.json_to_sheet(data)
@@ -438,7 +438,7 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
             <div className="border border-slate-200 rounded-xl p-4">
               <p className="text-xs font-bold text-slate-500">{t('보상판매 건수')}</p>
               <p className="text-3xl font-black text-slate-800">{list.length}<span className="text-base font-bold text-slate-400"> {t('건')}</span></p>
-              <p className="text-xs text-slate-500 mt-1">{t('공급가 합계')} <b className="text-slate-700">{won(total)}{t('원')}</b></p>
+              <p className="text-xs text-slate-500 mt-1">{t('공급가 합계')} <b className="text-slate-700">{won(total)}{t('원')}</b> <span className="text-slate-400">({t('부가세 별도')})</span></p>
             </div>
             <div className="border border-slate-200 rounded-xl p-4">
               <p className="text-xs font-bold text-slate-500 mb-2">{t('모델별')}</p>
@@ -459,7 +459,7 @@ export function TradeInsTab({ dealers, isAdmin, myUserId, userNames = {} }: {
               <thead className="bg-slate-100 text-slate-700">
                 <tr>
                   <th className="p-3">{t('접수번호')}</th><th className="p-3">{t('등록일')}</th><th className="p-3">{t('대리점')}</th><th className="p-3">{t('병원명')}</th>
-                  <th className="p-3">{t('기존 장비')}</th><th className="p-3">{t('보상판매 장비')}</th><th className="p-3 text-right">{t('공급가(원)')}</th><th className="p-3">{t('납품일')}</th><th className="p-3">{t('사진')}</th>
+                  <th className="p-3">{t('기존 장비')}</th><th className="p-3">{t('보상판매 장비')}</th><th className="p-3 text-right">{t('공급가(원, VAT 별도)')}</th><th className="p-3">{t('납품일')}</th><th className="p-3">{t('사진')}</th>
                 </tr>
               </thead>
               <tbody>
