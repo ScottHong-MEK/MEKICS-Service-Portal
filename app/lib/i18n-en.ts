@@ -980,4 +980,6 @@ export const en: Record<string, string> = {
   "적용 연도": "Year",
   "기존 S/N": "Old S/N",
   "보상판매 S/N": "New S/N",
+  "부가세 별도": "VAT excluded",
+  "공급가(원, VAT 별도)": "Supply price (KRW, excl. VAT)",
 }
