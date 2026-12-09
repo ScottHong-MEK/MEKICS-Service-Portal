@@ -15,6 +15,7 @@ import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { DealersTab, DealerPicker } from './components/Dealers'
+import { TradeInsTab } from './components/TradeIns'
 import { SalesAnalysisTab, inSeg, isChinaExit } from './components/SalesAnalysis'
 import { ALPHA3_OPTIONS, toAlpha3 } from './lib/countries'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
@@ -277,7 +278,7 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'analysis' | 'service' | 'links' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'analysis' | 'service' | 'links' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip' | 'tradein'>('home')
 
   const [navOpen, setNavOpen] = useState(false)   // 모바일: 왼쪽 메뉴 열기/닫기
   const [myDealerInfo, setMyDealerInfo] = useState<{ code: string; name: string; country: string; region: string; handled_models: string[] } | null>(null)   // 대리점 계정: 내 대리점
@@ -770,8 +771,18 @@ const handleLogin = async (e: React.FormEvent) => {
 
   const handleSubmitNewService = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newServiceSn.trim()) return alert(t("시리얼 번호를 입력해주세요."))
-    if (!serviceForm.region) return alert(t("국내 / 해외 구분을 선택해 주세요."))
+    {
+      const miss: string[] = []
+      if (!newServiceSn.trim()) miss.push(t("장비 시리얼 번호"))
+      if (!serviceForm.region) miss.push(t("국내 / 해외 구분"))
+      if (!isDealer && !serviceForm.dealer_code) miss.push(t("처리 대리점"))
+      if (!isDealer && !serviceForm.country_code) miss.push(t("국가코드"))
+      if (!String(serviceForm.hospital_name || '').trim()) miss.push(t("병원명"))
+      if (!String(serviceForm.symptom || '').trim()) miss.push(t("주요 고장 증상"))
+      if (!String(serviceForm.problem_description || '').trim()) miss.push(t("접수 내용"))
+      if (!isDealer && (serviceForm.mek_category === 'vigilance' || serviceForm.mek_category === 'complaint') && !String(serviceForm.medical_opinion || '').trim()) miss.push(t("환자 상태에 대한 의료진 의견"))
+      if (miss.length) return alert(`${t("필수 입력 항목을 확인해 주세요")}:\n- ${miss.join('\n- ')}`)
+    }
     if (!isDealer && serviceForm.mek_category === 'vigilance' && !confirm(t("의료사고(Vigilance/부작용) 건으로 접수합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?"))) return
     if (serviceForm.withResult && !serviceForm.repair_info.trim()) return alert(t("처리 결과를 함께 등록하려면 수리 결과를 입력해 주세요."))
     // 생산이력에 없는 시리얼이면 장비를 먼저 등록 (서비스 접수 시 자동등록)
@@ -860,6 +871,13 @@ const handleLogin = async (e: React.FormEvent) => {
     if (!reportModalCase) return
     if (reportModalCase.qa_status === 'approved') return alert(t("품질보증그룹 승인이 끝난 이력은 수정할 수 없습니다. QA에 승인 취소를 요청하세요."))
     if (!String(ef.symptom || '').trim()) return alert(t("증상을 입력해 주세요."))
+    if (submit) {
+      const miss: string[] = []
+      if (!String(ef.hospital_name || '').trim()) miss.push(t("병원명"))
+      if (!String(ef.problem_description || '').trim()) miss.push(t("접수 내용"))
+      if (!isDealer && (ef.mek_category === 'vigilance' || ef.mek_category === 'complaint') && !String(ef.medical_opinion || '').trim()) miss.push(t("환자 상태에 대한 의료진 의견"))
+      if (miss.length) return alert(`${t("결재 상신 전에 필수 입력 항목을 확인해 주세요")}:\n- ${miss.join('\n- ')}`)
+    }
     if (!submit && changedEfKeys.length === 0) return alert(t("변경된 내용이 없습니다."))
     if (!isDealer && ef.mek_category === 'vigilance' && catOf(reportModalCase) !== 'vigilance' && !confirm(t("의료사고(Vigilance/부작용) 건으로 변경합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?"))) return
     const changes = changedEfKeys.length ? `\n\n${t("변경된 항목")}:\n${changeList()}` : ''
@@ -963,7 +981,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
   // 대리점 계정이 본사 전용 화면에 있으면 서비스 현황으로
   useEffect(() => {
-    if (isDealer && ['home', 'production', 'sales', 'analysis', 'links', 'install', 'dealers'].includes(activeTab)) setActiveTab('myequip')
+    if (isDealer && ['home', 'production', 'sales', 'analysis', 'links', 'install', 'dealers', 'tradein'].includes(activeTab)) setActiveTab('myequip')
   }, [isDealer, activeTab])
 
   // 🔎 서비스 목록: QA 결재 필터 + 검색어
@@ -1842,6 +1860,7 @@ const handleLogin = async (e: React.FormEvent) => {
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
           {!isDealer && (<button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
+          {!isDealer && (<button onClick={() => { setActiveTab('tradein'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'tradein' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔁 보상판매")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('dealers'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealers' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏢 거래처 관리")}</button>)}
           <button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
@@ -2628,6 +2647,9 @@ const handleLogin = async (e: React.FormEvent) => {
               reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
           )}
 
+          {activeTab === 'tradein' && !isDealer && (
+            <TradeInsTab dealers={dealers} isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames} />
+          )}
           {activeTab === 'dealers' && (
             <DealersTab isAdmin={myRole === 'hq_admin'} onChanged={reloadDealers} />
           )}
@@ -2978,8 +3000,9 @@ const handleLogin = async (e: React.FormEvent) => {
             </div>
 
             <form onSubmit={handleSubmitNewService} className="space-y-6 text-sm">
+              <p className="text-xs text-slate-500"><span className="text-rose-500">*</span> {t("표시는 필수 입력 항목입니다.")}</p>
               <div className="bg-blue-50/50 p-5 rounded-2xl border border-blue-100 space-y-3">
-                <label className="block font-black text-blue-900">{t("1. 장비 시리얼 번호 (Serial No.) 입력")}</label>
+                <label className="block font-black text-blue-900">{t("1. 장비 시리얼 번호 (Serial No.) 입력")} <span className="text-rose-500">*</span></label>
                 <input 
                   type="text" 
                   required
@@ -3059,7 +3082,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   </div>
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("처리 대리점")} <span className="text-[11px] font-normal text-slate-400">{isDealer ? '' : t("본사 직접 처리 시 맨 위 '본사' 선택")}</span></label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("처리 대리점")} <span className="text-rose-500">*</span> <span className="text-[11px] font-normal text-slate-400">{isDealer ? '' : t("본사 직접 처리 시 맨 위 '본사' 선택")}</span></label>
                   {isDealer ? (
                     <div className="w-full border-2 border-slate-100 bg-slate-50 rounded-xl px-4 py-2.5 font-bold text-slate-700">{myDealerInfo?.name || '-'}</div>
                   ) : <DealerPicker dealers={dealers} value={serviceForm.dealer_code}
@@ -3074,7 +3097,7 @@ const handleLogin = async (e: React.FormEvent) => {
               {/* 🆕 국가코드 + 초도불량 */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("국가코드")} <span className="text-[11px] font-normal text-slate-400">{t("대리점 정보로 자동 선택되며, 바꿀 수 있습니다.")}</span></label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("국가코드")} <span className="text-rose-500">*</span> <span className="text-[11px] font-normal text-slate-400">{t("대리점 정보로 자동 선택되며, 바꿀 수 있습니다.")}</span></label>
                   <select value={serviceForm.country_code} onChange={e => setServiceForm({ ...serviceForm, country_code: e.target.value })}
                     className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold bg-white focus:border-blue-500 outline-none">
                     <option value="">-</option>
@@ -3097,7 +3120,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("병원명")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("병원명")} <span className="text-rose-500">*</span></label>
                   <input type="text" value={serviceForm.hospital_name} onChange={e => setServiceForm({...serviceForm, hospital_name: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
                 </div>
                 <div>
@@ -3116,11 +3139,11 @@ const handleLogin = async (e: React.FormEvent) => {
 
               <div className="space-y-4 border-t border-slate-100 pt-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("주요 고장 증상")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("주요 고장 증상")} <span className="text-rose-500">*</span></label>
                   <input type="text" required placeholder={t("예: Humidifier Failure / Power Error")} value={serviceForm.symptom} onChange={e => setServiceForm({...serviceForm, symptom: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-semibold" />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("접수 내용")}</label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("접수 내용")} <span className="text-rose-500">*</span></label>
                   <textarea 
                     rows={6} 
                     placeholder={t("고장 현상(Symptom)과 특이사항을 상세히 기재해 주세요.\n- 언제부터 발생했나요?\n- 특정 에러 코드(Error Code)가 있나요?\n- 기타 특이사항:")} 
@@ -3136,7 +3159,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 resize-y focus:border-blue-500 outline-none" />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("환자 상태에 대한 의료진 의견")} <span className="text-[11px] font-normal text-slate-400">{t("환자 영향 여부 (예: 사용 중 환자 위해 없음)")}</span></label>
+                  <label className="block font-bold text-slate-700 mb-1">{t("환자 상태에 대한 의료진 의견")}{(serviceForm.mek_category === 'vigilance' || serviceForm.mek_category === 'complaint') && <span className="text-rose-500"> * <span className="text-[11px] font-normal">{t("(의료사고·고객불만 시 필수)")}</span></span>} <span className="text-[11px] font-normal text-slate-400">{t("환자 영향 여부 (예: 사용 중 환자 위해 없음)")}</span></label>
                   <textarea rows={2} value={serviceForm.medical_opinion} onChange={e => setServiceForm({ ...serviceForm, medical_opinion: e.target.value })}
                     className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 resize-y focus:border-blue-500 outline-none" />
                 </div>
