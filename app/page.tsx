@@ -87,7 +87,7 @@ const FIELD_LABELS: Record<string, string> = {
   symptom: '증상', problem_description: '접수 내용', priority: '우선순위', remark: '비고', status: '상태',
   classification: '워런티 구분', cause_code: '대표증상원인', action_code: '대표처리구분',
   cause_analysis: '원인 분석', repair_info: '수리 결과', repair_period: '수리 기간', repair_cost: '수리비',
-  reviewer: '검토자', inspector: '검수자', processing_date: '처리일', region: '국내/해외',
+  reviewer: '검토자', inspector: '검수자', processing_date: '처리일', received_date: '접수일', region: '국내/해외',
   link_complaint: '고객불만 연계', complaint_ref: '고객불만 접수번호', complaint_summary: '고객불만 내용',
   patient_harm: '환자 위해 여부', reportable: '부작용 보고 대상', risk_basis: '판단 근거',
   mek_category: 'MEK 검토 구분', mek_doc_no: '문서번호', customer_request: '요청사항', medical_opinion: '의료진 의견',
@@ -897,6 +897,7 @@ const handleLogin = async (e: React.FormEvent) => {
       reviewer: ef.reviewer, classification: ef.classification, cause_code: ef.cause_code, action_code: ef.action_code,
       cause_analysis: ef.cause_analysis, repair_info: ef.repair_info, resolution_note: ef.repair_info,
       repair_period: ef.repair_period, processing_date: ef.processing_date || null, repair_cost: Number(ef.repair_cost) || 0, inspector: ef.inspector,
+      received_date: ef.received_date || null,
       region: ef.region || null,
       dealer_code: ef.dealer_code || null,
       country_code: ef.country_code || null,
@@ -1005,7 +1006,8 @@ const handleLogin = async (e: React.FormEvent) => {
   // 처리 상태 표시: Open → 접수, Closed → 처리완료 (DB 값은 그대로)
   const statusLabel = (st?: string) => st === 'Closed' ? '처리완료' : '접수'
   // 접수일(YYYY-MM-DD, 한국 시간 기준)
-  const caseDate = (sc: any) => sc?.created_at ? new Date(sc.created_at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) : ''
+  // 접수일: 레포트에서 수정한 접수일(received_date)이 있으면 그것, 없으면 등록 시각(created_at, 한국시간)
+  const caseDate = (sc: any) => sc?.received_date || (sc?.created_at ? new Date(sc.created_at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) : '')
   const visibleCases = allServiceCases.filter(sc => {
     if (qaFilter !== 'all' && (sc.qa_status || 'none') !== qaFilter) return false
     const d = caseDate(sc)
@@ -1018,7 +1020,7 @@ const handleLogin = async (e: React.FormEvent) => {
     return [sc.case_number, sc.serial_number, sc.hospital_name, sc.symptom, sc.issue_description, sc.complaint_ref, sc.mr_ref, sc.product_model]
       .some(v => String(v || '').toLowerCase().includes(q))
   }).sort((a, b) => {
-    const c = String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    const c = caseDate(a).localeCompare(caseDate(b)) || String(a.created_at || '').localeCompare(String(b.created_at || ''))
     return caseSortAsc ? c : -c
   })
 
@@ -1100,6 +1102,7 @@ const handleLogin = async (e: React.FormEvent) => {
       reviewer: sc.reviewer || myName, classification: sc.classification || 'warranty in', cause_code: sc.cause_code || 'X', action_code: sc.action_code || 'PC00',
       cause_analysis: sc.cause_analysis || '', repair_info: sc.repair_info || '', repair_period: sc.repair_period || '',
       processing_date: sc.processing_date || new Date().toISOString().slice(0, 10), repair_cost: sc.repair_cost || 0, inspector: sc.inspector || myName,
+      received_date: caseDate(sc),
       region: regionOf(sc),
       dealer_code: sc.dealer_code || equipments.find(e => e.serial_number === sc.serial_number)?.dealer_code || '',
       country_code: sc.country_code || '',
@@ -1653,7 +1656,7 @@ const handleLogin = async (e: React.FormEvent) => {
   // 매출 데이터는 정리 전이라 홈에서는 서비스 / 결재 / 장비 현황만 보여줍니다. (매출은 '매출이력조회' 탭)
   const homeNow = new Date()
   const ymOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-  const caseYM = (c: any) => String(c.created_at || '').slice(0, 7)
+  const caseYM = (c: any) => caseDate(c).slice(0, 7)
   const thisYM = ymOf(homeNow)
   const prevYM = ymOf(new Date(homeNow.getFullYear(), homeNow.getMonth() - 1, 1))
   const casesThisMonth = allServiceCases.filter(c => caseYM(c) === thisYM).length
@@ -1662,7 +1665,7 @@ const handleLogin = async (e: React.FormEvent) => {
   const openCaseCount = allServiceCases.filter(c => c.status !== 'Closed').length
   const qaWaitingCount = allServiceCases.filter(c => c.qa_status === 'pending' || c.qa_status === 'reviewed').length
   const myQaQueue = allServiceCases.filter(c => canActOn(c.qa_status))
-  const casesThisYear = allServiceCases.filter(c => String(c.created_at || '').startsWith(currentYear))
+  const casesThisYear = allServiceCases.filter(c => caseDate(c).startsWith(currentYear))
   const linkedThisYear = casesThisYear.filter(c => c.link_complaint || c.link_mr)
   const qaBreakdown = (['none', 'pending', 'reviewed', 'approved', 'rejected'] as const).map(k => ({ k, n: allServiceCases.filter(c => (c.qa_status || 'none') === k).length }))
   const qaTotal = Math.max(1, allServiceCases.length)
@@ -1697,6 +1700,7 @@ const handleLogin = async (e: React.FormEvent) => {
       const actionLabel = ACTION_CLASSIFICATIONS.find(x => x.code === c.action_code)?.label || c.action_code || '미결정'
       return {
         '접수번호': c.case_number, 
+        '접수일': caseDate(c),
         '시리얼번호': c.serial_number, 
         '국내/해외': regionOf(c) === 'domestic' ? '국내' : regionOf(c) === 'overseas' ? '해외' : '-',
         '대리점': (() => { const dc = c.dealer_code || equipments.find(e => e.serial_number === c.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })(),
@@ -3434,7 +3438,7 @@ const handleLogin = async (e: React.FormEvent) => {
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Serial No.", "시리얼 번호")}</td>
                       <td className="p-2 font-mono font-bold border-r border-slate-900">{reportModalCase.serial_number}</td>
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Date", "접수일")}</td>
-                      <td className="p-2 font-mono">{reportModalCase.created_at?.slice(0, 10) || '-'}</td>
+                      <td className="p-2 font-mono">{editMode ? <input type="date" value={ef.received_date || ''} onChange={e => setEf({ ...ef, received_date: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (caseDate(reportModalCase) || '-')}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Registered by", "접수자")}</td>
@@ -3548,7 +3552,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <tr className="border-b border-slate-900">
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Reviewer", "검토자")}</td>
                       <td className="p-2 font-bold border-r border-slate-900">{editMode ? <input type="text" value={ef.reviewer} onChange={e => setEf({ ...ef, reviewer: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.reviewer || '-')}</td>
-                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Reviewer date", "검토일")}</td>
+                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Quotation date", "견적일")}</td>
                       <td className="p-2 font-mono">{reportModalCase.created_at?.slice(0, 10) || '-'}</td>
                     </tr>
                     <tr className="border-b border-slate-900">
