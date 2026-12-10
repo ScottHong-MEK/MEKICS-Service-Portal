@@ -100,6 +100,9 @@ const EMPTY_INTAKE = { hospital_name: '', contact_person: '', contact_phone: '',
 // 📄 서비스 레포트 양식 번호 (한국어 양식 번호는 품질 문서 번호에 맞게 수정)
 const REPORT_FORM_NO = { ko: 'MSF-820-002-KOR (Rev.00)', en: 'MSF-820-002-ENG (Rev.00)' } as const
 
+// 🖨️ 서비스 레포트에 결재란(작성/검토/승인) 표시 여부 — QA 결재 기능 자체는 그대로 동작
+const SHOW_REPORT_SIGN = false
+
 // ✅ 품질보증그룹 결재 상태
 const QA_STATUS: Record<string, { label: string; cls: string }> = {
   none:     { label: '미상신',   cls: 'bg-slate-50 text-slate-500 border-slate-200' },
@@ -3761,8 +3764,8 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
               )}
 
-              {/* 결재란: 작성 / 검토 / 품질보증 승인 */}
-              <div className="report-sign flex justify-end mt-6">
+              {/* 결재란: 작성 / 검토 / 품질보증 승인 — 2026-12-10 레포트에서 숨김 (다시 보이려면 SHOW_REPORT_SIGN = true) */}
+              {SHOW_REPORT_SIGN && <div className="report-sign flex justify-end mt-6">
                 <table className="text-[11px] border-collapse border border-slate-900 text-center">
                   <tbody>
                     <tr className="bg-slate-100 font-bold">
@@ -3782,7 +3785,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     </tr>
                   </tbody>
                 </table>
-              </div>
+              </div>}
 
               <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono mt-6 pt-2 border-t border-slate-300">
                 <span>{REPORT_FORM_NO[lang]}</span>
