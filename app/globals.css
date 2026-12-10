@@ -40,6 +40,12 @@ body {
   body.print-report #report-root { position: static !important; display: block !important; inset: auto !important; padding: 0 !important; background: #fff !important; backdrop-filter: none !important; animation: none !important; }
   body.print-report #report-root > div { width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; overflow: visible !important; resize: none !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; border: none !important; }
   body.print-report #report-sheet { padding: 10mm 12mm !important; zoom: 0.9; }
+  /* 한 장을 꽉 채우기: 시트 높이 = A4(297mm ÷ zoom 0.9), 남는 높이는 '수리 결과' 칸이 차지, 회사 정보는 맨 아래 */
+  body.print-report #report-sheet { display: flex !important; flex-direction: column; min-height: 328mm; box-sizing: border-box; }
+  body.print-report #report-sheet .report-grow { flex: 1 1 auto; display: flex; flex-direction: column; }
+  body.print-report #report-sheet .report-grow > table { flex: 1 1 auto; }
+  body.print-report #report-sheet .report-fill { height: 100%; }
+  body.print-report #report-sheet .report-foot { margin-top: auto; padding-top: 4mm; }
   body.print-report #report-sheet table,
   body.print-report #report-sheet tr,
   body.print-report .report-sign { break-inside: avoid; }

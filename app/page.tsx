@@ -100,6 +100,12 @@ const EMPTY_INTAKE = { hospital_name: '', contact_person: '', contact_phone: '',
 // 📄 서비스 레포트 양식 번호 (한국어 양식 번호는 품질 문서 번호에 맞게 수정)
 const REPORT_FORM_NO = { ko: 'MSF-820-002-KOR (Rev.00)', en: 'MSF-820-002-ENG (Rev.00)' } as const
 
+// 🏢 서비스 레포트 하단 회사 정보 (출처: mek-ics.com 하단 정보)
+const COMPANY_INFO = {
+  ko: { name: '(주)멕아이씨에스', addr: '경기도 파주시 상지석길 21 (상지석동 653-33)', tel: '070-7119-2500', fax: '070-5052-5800', web: 'www.mek-ics.com' },
+  en: { name: 'MEKICS Co., Ltd.', addr: '21, Sangjiseok-gil, Paju-si, Gyeonggi-do, Republic of Korea', tel: '+82-70-7119-2500', fax: '+82-70-5052-5800', web: 'www.mek-ics.com' },
+} as const
+
 // 🖨️ 서비스 레포트에 결재란(작성/검토/승인) 표시 여부 — QA 결재 기능 자체는 그대로 동작
 const SHOW_REPORT_SIGN = false
 
@@ -3533,7 +3539,7 @@ const handleLogin = async (e: React.FormEvent) => {
                 </table>
               </div>
 
-              <div>
+              <div className="report-grow">
                 <h3 className="bg-slate-200 text-slate-900 font-bold text-xs uppercase px-3 py-1.5 border border-slate-900 border-b-0">
                   {R("Service processing information", "서비스 처리 정보")}
                 </h3>
@@ -3589,7 +3595,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         {editMode ? <textarea rows={3} value={ef.cause_analysis} onChange={e => setEf({ ...ef, cause_analysis: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.cause_analysis || '-')}
                       </td>
                     </tr>
-                    <tr className="border-b border-slate-900">
+                    <tr className="report-fill border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair result", "수리 결과")}</td>
                       <td colSpan={3} className="p-2 h-44 align-top whitespace-pre-line leading-relaxed">
                         {editMode ? <textarea rows={9} value={ef.repair_info} onChange={e => setEf({ ...ef, repair_info: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.repair_info || '-')}
@@ -3787,10 +3793,21 @@ const handleLogin = async (e: React.FormEvent) => {
                 </table>
               </div>}
 
-              <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono mt-6 pt-2 border-t border-slate-300">
-                <span>{REPORT_FORM_NO[lang]}</span>
-                <span>1/1</span>
-                <span className="font-bold text-slate-800">MEKICS Co., Ltd.</span>
+              {/* 🏢 하단: 회사 정보 + 양식 번호 (인쇄 시 페이지 맨 아래에 붙음) */}
+              <div className="report-foot mt-6">
+                <div className="text-[10px] text-slate-600 leading-relaxed pt-2 border-t border-slate-300">
+                  <span className="font-bold text-slate-800">{COMPANY_INFO[lang].name}</span>
+                  <span className="mx-1.5 text-slate-300">|</span>{COMPANY_INFO[lang].addr}
+                  <br />
+                  Tel. {COMPANY_INFO[lang].tel}
+                  <span className="mx-1.5 text-slate-300">|</span>Fax. {COMPANY_INFO[lang].fax}
+                  <span className="mx-1.5 text-slate-300">|</span>{COMPANY_INFO[lang].web}
+                </div>
+                <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono mt-2 pt-2 border-t border-slate-300">
+                  <span>{REPORT_FORM_NO[lang]}</span>
+                  <span>1/1</span>
+                  <span className="font-bold text-slate-800">MEKICS Co., Ltd.</span>
+                </div>
               </div>
             </div>
 
