@@ -516,6 +516,7 @@ export const en: Record<string, string> = {
   "이 문서와의 연계를 해제하시겠습니까?": "Unlink this document?",
   "이미 등록된 번호입니다.": "This No. already exists.",
   "접수일": "Received",
+  "기본은 오늘 — 지난 건을 늦게 등록할 때는 실제 접수일로 바꿔 주세요.": "Defaults to today — for a late entry, set the actual date received.",
   "제목": "Title",
   "종결": "Closed",
   "처리중": "In progress",
