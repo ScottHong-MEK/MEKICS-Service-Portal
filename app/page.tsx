@@ -83,7 +83,7 @@ const linkMissingRef = (l: LinkFields) => (l.link_complaint && !l.complaint_ref.
 
 // 📝 수정 이력에 보여줄 항목 이름
 const FIELD_LABELS: Record<string, string> = {
-  hospital_name: '병원명', dealer_code: '대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
+  serial_number: '시리얼 번호', hospital_name: '병원명', dealer_code: '대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
   symptom: '증상', problem_description: '접수 내용', priority: '우선순위', remark: '비고', status: '상태',
   classification: '워런티 구분', cause_code: '대표증상원인', action_code: '대표처리구분',
   cause_analysis: '원인 분석', repair_info: '수리 결과', repair_period: '수리 기간', repair_cost: '수리비',
@@ -508,15 +508,11 @@ useEffect(() => {
 
   // --- 🔍 생산이력 검색 필터링 ---
   const filteredEquipments = equipments.filter((item: any) => {
-    if (!prodSearch.trim()) return true
-    const q = prodSearch.toLowerCase()
-    return (
-      (item.serial_number || '').toLowerCase().includes(q) ||
-      (item.product_model || '').toLowerCase().includes(q) ||
-      (item.hospital_name || '').toLowerCase().includes(q) ||
-      (item.dealer_code || '').toLowerCase().includes(q) ||
-      (dealers[item.dealer_code] || '').toLowerCase().includes(q)
-    )
+    const q = prodSearch.trim().toLowerCase().replace(/\s+/g, '')
+    if (!q) return true
+    const hay = [item.serial_number, item.model_name, item.dealer_code, dealers[item.dealer_code], item.manufacture_date, item.shipment_date, item.status, item.board_info, item.sw_version]
+      .map(v => String(v || '').toLowerCase().replace(/\s+/g, '')).join('|')
+    return hay.includes(q)
   })
 
   // --- 🔍 매출이력 다중 필터링 ---
@@ -596,6 +592,7 @@ useEffect(() => {
 
 const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
+    loggingOut.current = false
     setAuthLoading(true)
     setLoginError('')
 
@@ -620,8 +617,19 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const handleLogout = async () => {
+    loggingOut.current = true
     await supabase.auth.signOut()
     setSession(null)
+    // 이전 계정 데이터 비우기 (대리점 → 본사 계정 전환 시 섞이지 않게)
+    setAllServiceCases([]); setEquipments([]); setSalesRecords([]); setLinkedDocs([]); setDownloadFiles([])
+    setMyRole(null); setMyLevel('none'); setMyName('')
+  }
+  // 로그아웃 중이거나 로그인 세션이 없을 때는 조회 오류 알림을 띄우지 않음 (로그아웃 직후 권한 오류 팝업 방지)
+  const loggingOut = useRef(false)
+  const alertLoadError = async (msg: string) => {
+    const { data: { session: s } } = await supabase.auth.getSession()
+    if (loggingOut.current || !s) return
+    alert(`${t("데이터 조회 실패")}: ${msg}`)
   }
 
   // 🔄 서비스 관련 데이터만 다시 불러오기 (결재·수정·연계·댓글 후 — 매출/생산 데이터는 다시 받지 않아 빠름)
@@ -630,7 +638,7 @@ const handleLogin = async (e: React.FormEvent) => {
       const caseData = await fetchAll((f, t) => supabase.from('service_cases').select('*').order('created_at', { ascending: false }).range(f, t))
       setAllServiceCases(caseData)
     } catch (err: any) {
-      alert(`${t("데이터 조회 실패")}: ${err.message}`)
+      await alertLoadError(err.message)
     }
     const { data: docData } = await supabase.from('linked_docs').select('*').order('created_at', { ascending: false })
     setLinkedDocs((docData as LinkedDoc[]) || [])
@@ -688,7 +696,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setSalesRecords(salesData)
       await reloadMktLines()
     } catch (err: any) {
-      alert(`${t("데이터 조회 실패")}: ${err.message}`)
+      await alertLoadError(err.message)
     }
 
     await loadServiceData()
@@ -929,10 +937,25 @@ const handleLogin = async (e: React.FormEvent) => {
       if (miss.length) return alert(`${t("결재 상신 전에 필수 입력 항목을 확인해 주세요")}:\n- ${miss.join('\n- ')}`)
     }
     if (!submit && changedEfKeys.length === 0) return alert(t("변경된 내용이 없습니다."))
+    // 🔢 시리얼 번호 정정 (본사 계정만)
+    const newSn = String(ef.serial_number || '').trim().toUpperCase()
+    const snChanged = !isDealer && !!newSn && newSn !== String(reportModalCase.serial_number || '').toUpperCase()
+    if (!isDealer && !newSn) return alert(t("시리얼 번호를 입력해 주세요."))
+    if (snChanged) {
+      const { data: exist } = await supabase.from('equipments').select('serial_number').eq('serial_number', newSn).maybeSingle()
+      if (!exist) {
+        if (!confirm(`${newSn}\n${t("생산이력에 없는 시리얼입니다. 장비를 자동 등록하고 계속하시겠습니까?")}`)) return
+        const { error: eqErr } = await supabase.from('equipments').insert([{
+          serial_number: newSn, model_name: getModelFromSN(newSn), status: '자동등록(서비스 접수)', source: 'service', dealer_code: ef.dealer_code || null,
+        }])
+        if (eqErr) return alert(`${t("장비 자동 등록 실패")}: ${eqErr.message}`)
+      }
+    }
     if (!isDealer && ef.mek_category === 'vigilance' && catOf(reportModalCase) !== 'vigilance' && !confirm(t("의료사고(Vigilance/부작용) 건으로 변경합니다. 경영대리인(품질책임자)에게 알림 메일이 발송됩니다. 계속하시겠습니까?"))) return
     const changes = changedEfKeys.length ? `\n\n${t("변경된 항목")}:\n${changeList()}` : ''
     if (!confirm((submit ? t("수리 완료로 저장하고 품질보증그룹에 결재를 상신하시겠습니까?") : t("변경된 내용을 저장하시겠습니까?")) + changes)) return
     const patch: any = {
+      ...(snChanged ? { serial_number: newSn, product_model: getModelFromSN(newSn) } : {}),
       hospital_name: ef.hospital_name, contact_person: ef.contact_person, contact_phone: ef.contact_phone, email: ef.email,
       symptom: ef.symptom, issue_description: ef.symptom, problem_description: ef.problem_description, remark: ef.remark,
       reviewer: ef.reviewer, classification: ef.classification, cause_code: ef.cause_code, action_code: ef.action_code,
@@ -1145,6 +1168,7 @@ const handleLogin = async (e: React.FormEvent) => {
     setRiskForm({ patient_harm: sc.patient_harm || '', reportable: sc.reportable || '', risk_basis: sc.risk_basis || '' })
     setEditMode(false)
     const efInit = {
+      serial_number: sc.serial_number || '',
       hospital_name: sc.hospital_name || '', contact_person: sc.contact_person || '', contact_phone: sc.contact_phone || '', email: sc.email || '',
       symptom: sc.symptom || sc.issue_description || '', problem_description: sc.problem_description || '', remark: sc.remark || '',
       reviewer: sc.reviewer || myName, classification: sc.classification || 'warranty in', cause_code: sc.cause_code || 'X', action_code: sc.action_code || 'PC00',
@@ -2552,6 +2576,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   onChange={(e) => setProdSearch(e.target.value)}
                   className="w-full md:w-80 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-blue-500 shadow-sm"
                 />
+                <span className="ml-3 self-center text-xs text-slate-500 whitespace-nowrap">{t("검색 결과")} {filteredEquipments.length}{t("대")}{filteredEquipments.length > 500 ? ` · ${t("상위 500대만 표시")}` : ''}</span>
               </div>
 
               <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[700px] overflow-y-auto">
@@ -2560,7 +2585,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <tr><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("모델명")}</th><th className="p-4">{t("생산일자")}</th><th className="p-4">{t("출고처")}</th><th className="p-4">{t("출고일")}</th><th className="p-4">{t("HW/SW 사양")}</th><th className="p-4">{t("상태")}</th></tr>
                   </thead>
                   <tbody>
-                    {filteredEquipments.map((eq) => (
+                    {filteredEquipments.slice(0, 500).map((eq) => (
                       <tr key={eq.serial_number} onClick={() => handleSearch(undefined, eq.serial_number)} className="border-b border-slate-100 hover:bg-blue-50 cursor-pointer transition">
                         <td className="p-4 font-mono font-bold text-blue-700">{eq.serial_number}</td><td className="p-4 font-bold text-emerald-700">{eq.model_name}</td><td className="p-4 text-slate-600 font-medium">{eq.manufacture_date || '-'}</td><td className="p-4 text-slate-700 font-medium truncate max-w-[220px]">{eq.dealer_code ? (dealers[eq.dealer_code] || eq.dealer_code) : '-'}</td><td className="p-4 text-slate-600 font-mono">{eq.shipment_date || '-'}</td><td className="p-4 text-slate-500 truncate max-w-[300px]">{eq.board_info}{eq.sw_version ? ` · ${eq.sw_version}` : ''}</td><td className="p-4"><span className="bg-white border border-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm">{eq.status}</span></td>
                       </tr>
@@ -3503,7 +3528,7 @@ const handleLogin = async (e: React.FormEvent) => {
                   <tbody>
                     <tr className="border-b border-slate-900">
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Serial No.", "시리얼 번호")}</td>
-                      <td className="p-2 font-mono font-bold border-r border-slate-900">{reportModalCase.serial_number}</td>
+                      <td className="p-2 font-mono font-bold border-r border-slate-900">{editMode && !isDealer ? <input type="text" value={ef.serial_number || ''} onChange={e => setEf({ ...ef, serial_number: e.target.value.toUpperCase() })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-300" /> : reportModalCase.serial_number}</td>
                       <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Date", "접수일")}</td>
                       <td className="p-2 font-mono">{editMode ? <input type="date" value={ef.received_date || ''} onChange={e => setEf({ ...ef, received_date: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (caseDate(reportModalCase) || '-')}</td>
                     </tr>
