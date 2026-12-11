@@ -405,6 +405,7 @@ export default function Dashboard() {
   const [ef, setEf] = useState<any>({})
   const [efOrig, setEfOrig] = useState<any>({})
   const [mediaBusy, setMediaBusy] = useState(false)
+  const [copiedFrom, setCopiedFrom] = useState<string | null>(null)   // 📋 복사해서 새 접수: 원본 접수번호
   const [newMediaLinks, setNewMediaLinks] = useState('')   // 신규 접수: 동영상/파일 링크 (한 줄에 하나)   // 수정 전 값 (변경 여부 비교용)
   // 📎 고객불만 / MR 문서 + 연계
   const [linkedDocs, setLinkedDocs] = useState<LinkedDoc[]>([])
@@ -770,8 +771,8 @@ const handleLogin = async (e: React.FormEvent) => {
 
     const dealerRegion = eq?.dealer_code ? dealerRegions[eq.dealer_code] : ''
     setServiceForm(prev => ({
-      ...prev, hospital_name: hospital, classification: isWarrantyIn ? 'warranty in' : 'warranty out',
-      dealer_code: eq?.dealer_code || '',
+      ...prev, hospital_name: copiedFrom ? (hospital || prev.hospital_name) : hospital, classification: isWarrantyIn ? 'warranty in' : 'warranty out',
+      dealer_code: eq?.dealer_code || (copiedFrom ? prev.dealer_code : ''),
       country_code: (eq?.dealer_code && dealerCountries[eq.dealer_code]) || prev.country_code,
       early_failure: withinEfWindow(eq?.shipment_date),
       region: dealerRegion === 'domestic' || dealerRegion === 'overseas' ? dealerRegion : prev.region
@@ -859,12 +860,23 @@ const handleLogin = async (e: React.FormEvent) => {
     }
     if (!error) {
       notifyCase(created?.id)
-      alert(`${t("신규 서비스 접수 완료!")} (${t("첨부파일")} ${uploadedUrls.length})`)
+      // 📋 복사 접수 중이면: 같은 내용으로 다음 시리얼 이어서 접수
+      if (copiedFrom !== null && confirm(`${t("신규 서비스 접수 완료!")} (${created?.case_number || ''} / ${newServiceSn.trim().toUpperCase()})\n\n${t("같은 내용으로 다음 시리얼을 이어서 접수하시겠습니까?")}`)) {
+        setNewServiceSn('')
+        setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true })
+        setAttachedFiles([])
+        setNewMediaLinks('')
+        setServiceForm(prev => ({ ...prev, processing_date: '', inspector: '' }))
+        loadServiceData()
+        return
+      }
+      if (copiedFrom === null) alert(`${t("신규 서비스 접수 완료!")} (${t("첨부파일")} ${uploadedUrls.length})`)
       setShowNewServiceModal(false)
       setNewServiceSn('')
       setAttachedFiles([])
       setNewLinkIds([])
       setNewMediaLinks('')
+      setCopiedFrom(null)
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
@@ -874,6 +886,32 @@ const handleLogin = async (e: React.FormEvent) => {
     } else {
       alert(`${t("접수 실패")}: ${error.message}`)
     }
+  }
+
+  // 📋 복사해서 새 접수: 동일 증상 건을 시리얼만 바꿔 다시 접수 (저장은 건별 1건)
+  const handleCopyCase = async (c: any) => {
+    if (!c || !confirmLeave()) return
+    const { data: linkRows } = await supabase.from('service_case_links').select('doc_id').eq('case_id', c.id)
+    const closed = c.status === 'Closed' && !!String(c.repair_info || '').trim()
+    setServiceForm({
+      hospital_name: c.hospital_name || '', contact_person: c.contact_person || '', contact_phone: c.contact_phone || '', email: c.email || '',
+      symptom: c.symptom || '', problem_description: c.problem_description || '', priority: c.priority || 'Medium', classification: c.classification || 'warranty in',
+      cause_code: c.cause_code || 'X', action_code: c.action_code || 'PC00', remark: c.remark || '',
+      region: c.region === 'domestic' || c.region === 'overseas' ? c.region : '', dealer_code: c.dealer_code || '',
+      country_code: c.country_code || '', early_failure: false, mek_category: c.mek_category || 'service', mek_doc_no: c.mek_doc_no || '',
+      customer_request: c.customer_request || '', medical_opinion: c.medical_opinion || '', received_date: '',
+      // 원본이 처리완료면 처리 결과도 복사 (처리일·검수자·교체부품 LOT는 건마다 새로)
+      withResult: closed, cause_analysis: closed ? (c.cause_analysis || '') : '', repair_info: closed ? (c.repair_info || '') : '',
+      repair_period: closed ? (c.repair_period || '') : '', processing_date: '', repair_cost: closed && c.repair_cost ? String(c.repair_cost) : '', inspector: '', submitQa: true,
+    })
+    setNewLinkIds((linkRows || []).map((r: any) => r.doc_id))
+    setNewServiceSn('')
+    setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true })
+    setAttachedFiles([])
+    setNewMediaLinks('')
+    setCopiedFrom(c.case_number || '')
+    setSelectedReportCase(null); setEditMode(false); setReportWide(false)
+    setShowNewServiceModal(true)
   }
 
   // 💾 레포트 저장 (양식에서 직접 수정) — submit=true 이면 수리 완료 + 품질보증그룹 결재 상신
@@ -2683,7 +2721,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <span className="text-sm bg-rose-50 text-rose-700 px-4 py-1.5 rounded-lg font-bold border border-rose-100">{t("총")}{' '}{allServiceCases.length}{t("건")}</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <button onClick={() => { setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
+                    <button onClick={() => { if (copiedFrom) { setCopiedFrom(null); setNewLinkIds([]); setServiceForm({         hospital_name: '', contact_person: '', contact_phone: '', email: '',         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true       }) } setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
                       
                       {t("🛠️ 신규 서비스 접수")}
                     </button>
@@ -3016,6 +3054,11 @@ const handleLogin = async (e: React.FormEvent) => {
             </div>
 
             <form onSubmit={handleSubmitNewService} className="space-y-6 text-sm">
+              {copiedFrom !== null && (
+                <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-3 text-xs">
+                  <b>📋 {t("복사한 접수")}: {copiedFrom || '-'}</b> · {t("시리얼 번호만 입력하면 됩니다. 병원·대리점·워런티는 시리얼 기준으로 다시 확인하고, 첨부파일·교체부품 LOT·처리일은 건마다 새로 입력하세요.")}
+                </div>
+              )}
               <p className="text-xs text-slate-500"><span className="text-rose-500">*</span> {t("표시는 필수 입력 항목입니다.")}</p>
               <div className="bg-blue-50/50 p-5 rounded-2xl border border-blue-100 space-y-3">
                 <label className="block font-black text-blue-900">{t("1. 장비 시리얼 번호 (Serial No.) 입력")} <span className="text-rose-500">*</span></label>
@@ -3325,6 +3368,9 @@ const handleLogin = async (e: React.FormEvent) => {
                   <button disabled={reportModalCase.qa_status === 'approved'} title={reportModalCase.qa_status === 'approved' ? t("QA 승인 완료 — 수정 불가") : ''} onClick={() => setEditMode(true)} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs transition whitespace-nowrap">
                     {t("✏️ 레포트 수정")}
                   </button>
+                )}
+                {!editMode && !isDealer && (
+                  <button onClick={() => handleCopyCase(reportModalCase)} title={t("같은 증상을 다른 시리얼로 접수 — 내용이 채워진 접수 창이 열립니다")} className="border border-blue-200 text-blue-700 hover:bg-blue-50 font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("📋 복사해서 새 접수")}</button>
                 )}
                 <button onClick={() => window.print()} className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3 py-2 rounded-lg text-xs transition shadow-md whitespace-nowrap">
                   
