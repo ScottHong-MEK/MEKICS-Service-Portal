@@ -848,7 +848,8 @@ const handleLogin = async (e: React.FormEvent) => {
       file_urls: uploadedUrls,
       ...(serviceForm.withResult ? {
         reviewer: myName, cause_analysis: serviceForm.cause_analysis, repair_info: serviceForm.repair_info, resolution_note: serviceForm.repair_info,
-        repair_period: serviceForm.repair_period, processing_date: serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }),
+        repair_period: repairDays(serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })),
+        processing_date: serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }),
         repair_cost: Number(serviceForm.repair_cost) || 0, inspector: serviceForm.inspector || myName,
         qa_status: serviceForm.submitQa && !isDealer ? 'pending' : 'none',
       } : {})
@@ -935,7 +936,7 @@ const handleLogin = async (e: React.FormEvent) => {
       symptom: ef.symptom, issue_description: ef.symptom, problem_description: ef.problem_description, remark: ef.remark,
       reviewer: ef.reviewer, classification: ef.classification, cause_code: ef.cause_code, action_code: ef.action_code,
       cause_analysis: ef.cause_analysis, repair_info: ef.repair_info, resolution_note: ef.repair_info,
-      repair_period: ef.repair_period, processing_date: ef.processing_date || null, repair_cost: Number(ef.repair_cost) || 0, inspector: ef.inspector,
+      repair_period: repairDays(ef.quote_date || ef.received_date, ef.processing_date) || null, processing_date: ef.processing_date || null, repair_cost: Number(ef.repair_cost) || 0, inspector: ef.inspector,
       received_date: ef.received_date || null,
       quote_date: ef.quote_date || null,
       region: ef.region || null,
@@ -1048,6 +1049,12 @@ const handleLogin = async (e: React.FormEvent) => {
   // 접수일(YYYY-MM-DD, 한국 시간 기준)
   // 접수일: 레포트에서 수정한 접수일(received_date)이 있으면 그것, 없으면 등록 시각(created_at, 한국시간)
   const caseDate = (sc: any) => sc?.received_date || (sc?.created_at ? new Date(sc.created_at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) : '')
+  // ⏱ 수리 기간(일) = 처리일 − 견적일(없으면 접수일). 당일 = 0, 하루 경과 = 1. 내부 관리용 (레포트·인쇄물에는 표시 안 함)
+  const repairDays = (from?: string | null, to?: string | null): string => {
+    if (!from || !to) return ''
+    const d = Math.round((Date.parse(String(to).slice(0, 10)) - Date.parse(String(from).slice(0, 10))) / 86400000)
+    return Number.isFinite(d) && d >= 0 ? String(d) : ''
+  }
   const visibleCases = allServiceCases.filter(sc => {
     if (qaFilter !== 'all' && (sc.qa_status || 'none') !== qaFilter) return false
     const d = caseDate(sc)
@@ -3272,8 +3279,10 @@ const handleLogin = async (e: React.FormEvent) => {
                           <input type="date" value={serviceForm.processing_date} onChange={e => setServiceForm({ ...serviceForm, processing_date: e.target.value })} className="w-full border-2 border-slate-200 rounded-xl px-3 py-2" />
                         </div>
                         <div>
-                          <label className="block font-bold text-slate-700 mb-1 text-xs">{t("수리 기간")}</label>
-                          <input type="text" value={serviceForm.repair_period} onChange={e => setServiceForm({ ...serviceForm, repair_period: e.target.value })} placeholder={t("예: 당일")} className="w-full border-2 border-slate-200 rounded-xl px-3 py-2" />
+                          <label className="block font-bold text-slate-700 mb-1 text-xs">{t("수리 기간")} <span className="font-normal text-slate-400">({t("자동·내부용")})</span></label>
+                          {(() => { const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }); const d = repairDays(serviceForm.received_date || today, serviceForm.processing_date || today); return (
+                            <div title={t("처리일 − 견적일(접수일). 당일 = 0일. 레포트에는 표시되지 않습니다.")} className="w-full border-2 border-slate-100 bg-slate-50 rounded-xl px-3 py-2 font-mono font-bold text-slate-600">{d === '' ? '-' : `${d}${t("일")}`}</div>
+                          ) })()}
                         </div>
                         <div>
                           <label className="block font-bold text-slate-700 mb-1 text-xs">{t("수리비")} (₩)</label>
@@ -3660,10 +3669,8 @@ const handleLogin = async (e: React.FormEvent) => {
                       </td>
                     </tr>
                     <tr className="border-b border-slate-900">
-                      <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair period", "수리 기간")}</td>
-                      <td className="p-2 font-mono border-r border-slate-900">{editMode ? <input type="text" value={ef.repair_period} onChange={e => setEf({ ...ef, repair_period: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.repair_period || '-')}</td>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Processing date", "처리일")}</td>
-                      <td className="p-2 font-mono">{editMode ? <input type="date" value={ef.processing_date} onChange={e => setEf({ ...ef, processing_date: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.processing_date || '-')}</td>
+                      <td colSpan={3} className="p-2 font-mono">{editMode ? <input type="date" value={ef.processing_date} onChange={e => setEf({ ...ef, processing_date: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.processing_date || '-')}</td>
                     </tr>
                     <tr>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair cost", "수리비")}</td>
@@ -3719,6 +3726,19 @@ const handleLogin = async (e: React.FormEvent) => {
                 </h3>
                 <table className="w-full text-xs border-collapse border border-slate-900">
                   <tbody>
+                    {!isDealer && (() => {
+                      const from = editMode ? (ef.quote_date || ef.received_date) : (reportModalCase.quote_date || caseDate(reportModalCase))
+                      const to = editMode ? ef.processing_date : (reportModalCase.status === 'Closed' ? reportModalCase.processing_date : '')
+                      const d = repairDays(from, to)
+                      return (
+                    <tr className="border-b border-slate-900">
+                      <td className="w-28 bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Repair days", "수리 기간")}</td>
+                      <td colSpan={3} className="p-2">
+                        {d !== '' ? <><b className="font-mono">{d}{R(" day(s)", "일")}</b> <span className="text-slate-500">({R("quote", "견적일")} {from} → {R("processed", "처리일")} {to})</span></>
+                          : <span className="text-slate-400">{R("Calculated when the case is closed (processing date − quote date)", "처리완료 시 자동 계산 (처리일 − 견적일)")}</span>}
+                      </td>
+                    </tr>
+                      ) })()}
                     {!isDealer && (
                     <tr className="border-b border-slate-900">
                       <td className={`w-28 font-bold p-2 border-r border-slate-900 ${(editMode ? ef.mek_category : catOf(reportModalCase)) === 'vigilance' ? 'bg-red-50 text-red-800' : 'bg-slate-100'}`}>{R("MEK review", "MEK 검토 구분")}</td>
