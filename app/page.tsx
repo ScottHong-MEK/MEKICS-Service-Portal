@@ -9,6 +9,8 @@ import { uploadCaseMedia, isVideoUrl, storagePathFromUrl, MEDIA_BUCKET, MAX_VIDE
 import { useLang } from './lib/i18n'
 import { LinkPicker, DocEditorModal, DocViewerModal, DocsTab, DocTypeBadge, type LinkedDoc } from './components/LinkedDocs'
 import { MrFormModal, isTempMrNo } from './components/MrForm'
+import { ComplaintsTab, ComplaintEditorModal, ComplaintViewerModal, RelatedComplaints } from './components/Complaints'
+import { DealerHome } from './components/DealerHome'
 import { CommentThread } from './components/Comments'
 import CaseMedia from './components/CaseMedia'
 import { pickName, pickPosition } from './lib/names'
@@ -287,7 +289,7 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'production' | 'sales' | 'analysis' | 'service' | 'links' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip' | 'tradein'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'dealerhome' | 'production' | 'sales' | 'analysis' | 'service' | 'complaints' | 'mr' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip' | 'tradein'>('home')
 
   const [navOpen, setNavOpen] = useState(false)   // 모바일: 왼쪽 메뉴 열기/닫기
   const [myDealerInfo, setMyDealerInfo] = useState<{ code: string; name: string; country: string; region: string; handled_models: string[] } | null>(null)   // 대리점 계정: 내 대리점
@@ -415,6 +417,12 @@ export default function Dashboard() {
   const [newLinkIds, setNewLinkIds] = useState<string[]>([])
   const [docViewer, setDocViewer] = useState<LinkedDoc | null>(null)
   const [docEditor, setDocEditor] = useState<{ initial?: LinkedDoc | null; target: 'case' | 'new' | 'none' } | null>(null)
+  // 📣 고객불만 (대리점 접수 가능) / MR 분리
+  const [complaintViewer, setComplaintViewer] = useState<LinkedDoc | null>(null)
+  const [complaintEditor, setComplaintEditor] = useState<{ initial?: LinkedDoc | null } | null>(null)
+  const [relCounts, setRelCounts] = useState<{ byComplaint: Record<string, number>; byMr: Record<string, number> }>({ byComplaint: {}, byMr: {} })
+  const complaintDocs = linkedDocs.filter(d => d.doc_type === 'complaint')
+  const mrDocs = linkedDocs.filter(d => d.doc_type === 'mr')
   // ☑️ QA 일괄 결재 선택
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([])
   // ✏️ 접수 내용 수정 + 📝 수정 이력
@@ -490,11 +498,10 @@ useEffect(() => {
     const id = pendingDocId
     setPendingDocId(null)
     window.history.replaceState(null, '', window.location.pathname)
-    setActiveTab('links')
     supabase.from('linked_docs').select('*').eq('id', id).maybeSingle().then(({ data }) => {
       if (!data) return
-      if ((data as any).doc_type === 'mr') setMrDoc(data as LinkedDoc)
-      else setDocViewer(data as LinkedDoc)
+      if ((data as any).doc_type === 'mr') { setActiveTab('mr'); setMrDoc(data as LinkedDoc) }
+      else { setActiveTab('complaints'); setComplaintViewer(data as LinkedDoc) }
     })
   }, [pendingDocId, session, loading])
   useEffect(() => {
@@ -646,6 +653,11 @@ const handleLogin = async (e: React.FormEvent) => {
     const counts: Record<string, number> = {}
     for (const r of (linkRows || []) as any[]) counts[r.doc_id] = (counts[r.doc_id] || 0) + 1
     setLinkCounts(counts)
+    // 고객불만 ↔ MR 연결 수 (본사 전용 — 대리점 계정은 빈 결과)
+    const { data: relRows } = await supabase.from('doc_relations').select('complaint_id, mr_id')
+    const byComplaint: Record<string, number> = {}, byMr: Record<string, number> = {}
+    for (const r of (relRows || []) as any[]) { byComplaint[r.complaint_id] = (byComplaint[r.complaint_id] || 0) + 1; byMr[r.mr_id] = (byMr[r.mr_id] || 0) + 1 }
+    setRelCounts({ byComplaint, byMr })
     const { data: cRows } = await supabase.from('comments').select('target_id').eq('deleted', false)
     const cc: Record<string, number> = {}
     for (const r of (cRows || []) as any[]) cc[r.target_id] = (cc[r.target_id] || 0) + 1
@@ -1056,8 +1068,9 @@ const handleLogin = async (e: React.FormEvent) => {
   }
   // 대리점 계정이 본사 전용 화면에 있으면 서비스 현황으로
   useEffect(() => {
-    if (isDealer && ['home', 'production', 'sales', 'analysis', 'links', 'install', 'dealers', 'tradein'].includes(activeTab)) setActiveTab('myequip')
-  }, [isDealer, activeTab])
+    if (isDealer && ['home', 'production', 'sales', 'analysis', 'mr', 'install', 'dealers', 'tradein'].includes(activeTab)) setActiveTab('dealerhome')
+    if (!isDealer && myRole && activeTab === 'dealerhome') setActiveTab('home')
+  }, [isDealer, activeTab, myRole])
 
   // 🔎 서비스 목록: QA 결재 필터 + 검색어
   // 국내/해외: 서비스 건에 저장된 값 → 없으면 거래처(출고처) 구분으로
@@ -1148,6 +1161,27 @@ const handleLogin = async (e: React.FormEvent) => {
     }]).select().single()
     if (error) return alert(`${t("저장 실패")}: ${error.message}`)
     await loadServiceData()
+    setMrDoc(data as LinkedDoc)
+  }
+
+  // 📣 → 📝 고객불만 건으로 MR 작성 (내용을 MR 양식에 옮기고 연결, 고객불만 상태 'MR 진행')
+  // 문서 열기: 고객불만은 고객불만 화면, MR 은 문서 보기
+  const openDoc = (d: LinkedDoc) => d.doc_type === 'complaint' ? setComplaintViewer(d) : setDocViewer(d)
+  const createMrFromComplaint = async (c: LinkedDoc) => {
+    const f: any = c.form || {}
+    const dealerName = dealers[(c as any).dealer_code] || (c as any).dealer_code || ''
+    const no = `MR-임시-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`
+    const content = [`[${t('고객불만')} ${c.doc_no}] ${dealerName}${f.country ? ` (${f.country})` : ''}`, f.serial_number ? `S/N: ${f.serial_number}` : '', '', c.summary || ''].filter((x, i) => x || i === 2).join('\n')
+    const { data, error } = await supabase.from('linked_docs').insert([{
+      doc_type: 'mr', doc_no: no, title: c.title, status: '작성중', doc_date: new Date().toISOString().slice(0, 10),
+      form: { writer_name: myName, writer_dept: myDept, write_date: new Date().toISOString().slice(0, 10), title: c.title, model: f.model || '', req_types: ['Field Complaint'], content },
+    }]).select().single()
+    if (error) return alert(`${t("저장 실패")}: ${error.message}`)
+    const { error: relErr } = await supabase.from('doc_relations').insert([{ complaint_id: c.id, mr_id: data.id }])
+    if (relErr) alert(`${t("연결 실패")}: ${relErr.message}`)
+    if (['접수', '검토중'].includes(c.status || '접수')) await supabase.from('linked_docs').update({ status: 'MR 진행' }).eq('id', c.id)
+    await loadServiceData()
+    setComplaintViewer(null)
     setMrDoc(data as LinkedDoc)
   }
 
@@ -1899,7 +1933,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출 분석', analysis: '💰 매출 분석', service: '🛠️ 서비스 현황', links: '📎 고객불만 / MR', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터', myequip: '📦 내 장비', tradein: '🔁 보상판매'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출 분석', analysis: '💰 매출 분석', service: '🛠️ 서비스 현황', complaints: '📣 고객불만', mr: '📝 MR (Modification Request)', dealerhome: '🏠 대시보드', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터', myequip: '📦 내 장비', tradein: '🔁 보상판매'
   }
 
   return (
@@ -1942,9 +1976,11 @@ const handleLogin = async (e: React.FormEvent) => {
           {!isDealer && (<button onClick={() => { setActiveTab('home'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'home' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📊 종합 대시보드")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출 분석")}</button>)}
+          {isDealer && (<button onClick={() => { setActiveTab('dealerhome'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealerhome' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏠 대시보드")}</button>)}
           {isDealer && (<button onClick={() => { setActiveTab('myequip'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'myequip' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📦 내 장비")}</button>)}
           <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
-          {!isDealer && (<button onClick={() => { setActiveTab('links'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'links' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📎 고객불만 / MR")}</button>)}
+          <button onClick={() => { setActiveTab('complaints'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'complaints' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📣 고객불만")}</button>
+          {!isDealer && (<button onClick={() => { setActiveTab('mr'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'mr' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📝 MR")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('tradein'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'tradein' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔁 보상판매")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('dealers'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealers' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏢 거래처 관리")}</button>)}
@@ -2741,8 +2777,17 @@ const handleLogin = async (e: React.FormEvent) => {
             <DealersTab isAdmin={myRole === 'hq_admin'} onChanged={reloadDealers} />
           )}
 
-          {activeTab === 'links' && (
-            <DocsTab docs={linkedDocs} linkCounts={linkCounts} commentCounts={commentCounts} onCreate={() => setDocEditor({ target: 'none' })} onOpen={d => setDocViewer(d)} onCreateMr={createMr} />
+          {activeTab === 'dealerhome' && isDealer && (
+            <DealerHome dealerName={myDealerInfo?.name || ''} equipments={equipments} cases={allServiceCases} complaints={complaintDocs}
+              onGo={tab => setActiveTab(tab)} onOpenSerial={sn => handleSearch(undefined, sn)} onOpenCase={c => openReport(c)}
+              onOpenComplaint={d => setComplaintViewer(d)} onNewComplaint={() => setComplaintEditor({})} />
+          )}
+          {activeTab === 'complaints' && (
+            <ComplaintsTab docs={complaintDocs} isDealer={isDealer} dealers={dealers} mrCounts={relCounts.byComplaint} commentCounts={commentCounts}
+              onCreate={() => setComplaintEditor({})} onOpen={d => setComplaintViewer(d)} />
+          )}
+          {activeTab === 'mr' && !isDealer && (
+            <DocsTab docs={mrDocs} onlyMr linkCounts={linkCounts} commentCounts={commentCounts} complaintCounts={relCounts.byMr} onOpen={d => setDocViewer(d)} onCreateMr={createMr} />
           )}
 
           {activeTab === 'service' && (
@@ -3333,7 +3378,7 @@ const handleLogin = async (e: React.FormEvent) => {
                 {/* 🔗 고객불만 / MR 연계 (본사 전용) */}
                 {!isDealer && <LinkPicker docs={linkedDocs} linkedIds={newLinkIds}
                   onAdd={id => setNewLinkIds([...newLinkIds, id])} onRemove={id => setNewLinkIds(newLinkIds.filter(x => x !== id))}
-                  onCreate={() => setDocEditor({ target: 'new' })} onOpen={d => setDocViewer(d)} />}
+                  onCreate={() => setDocEditor({ target: 'new' })} onOpen={openDoc} />}
 
                 {/* 📷 사진/동영상 첨부 영역 */}
                 <div className="border-t border-slate-100 pt-4 mt-4">
@@ -3848,12 +3893,12 @@ const handleLogin = async (e: React.FormEvent) => {
                       <tr key={d.id} className="border-b border-slate-900">
                         <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{d.doc_type === 'mr' ? R("MR No.", "MR 번호") : R("Complaint No.", "고객불만 접수번호")}</td>
                         <td className="p-2 font-mono font-bold border-r border-slate-900 w-40">
-                          <button onClick={() => setDocViewer(d)} className="text-blue-700 hover:underline print:text-slate-900 print:no-underline">{d.doc_no}</button>
+                          <button onClick={() => openDoc(d)} className="text-blue-700 hover:underline print:text-slate-900 print:no-underline">{d.doc_no}</button>
                         </td>
                         <td colSpan={2} className="p-2">
                           <span className="font-bold">{d.title}</span>
                           {d.status && <span className="ml-2 text-[10px] border border-slate-300 rounded px-1.5 py-0.5">{t(d.status)}</span>}
-                          {d.files?.length > 0 && <button onClick={() => setDocViewer(d)} className="ml-2 text-[10px] text-blue-600 hover:underline print:hidden">📎 {d.files.length}{t("개 첨부 보기")}</button>}
+                          {d.files?.length > 0 && <button onClick={() => openDoc(d)} className="ml-2 text-[10px] text-blue-600 hover:underline print:hidden">📎 {d.files.length}{t("개 첨부 보기")}</button>}
                         </td>
                       </tr>
                     ))}
@@ -3876,7 +3921,7 @@ const handleLogin = async (e: React.FormEvent) => {
               {!isDealer && (editMode || isQaApprover) && reportModalCase.qa_status !== 'approved' && (
                 <div className="mt-3 print:hidden">
                   <LinkPicker docs={linkedDocs} linkedIds={caseDocIds} onAdd={addCaseLink} onRemove={removeCaseLink}
-                    onCreate={() => setDocEditor({ target: 'case' })} onOpen={d => setDocViewer(d)} />
+                    onCreate={() => setDocEditor({ target: 'case' })} onOpen={openDoc} />
                 </div>
               )}
 
@@ -3933,7 +3978,23 @@ const handleLogin = async (e: React.FormEvent) => {
           onEdit={() => { setDocEditor({ initial: docViewer, target: 'none' }); setDocViewer(null) }}
           onOpenCase={openCaseById} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
           onOpenMr={() => { setMrDoc(docViewer); setDocViewer(null) }}
-          onDeleted={() => { setDocViewer(null); loadServiceData() }} />
+          onDeleted={() => { setDocViewer(null); loadServiceData() }}
+          extra={docViewer.doc_type === 'mr' ? <RelatedComplaints mrId={docViewer.id} complaints={complaintDocs} dealers={dealers} onOpen={c => { setDocViewer(null); setComplaintViewer(c) }} /> : null} />
+      )}
+      {complaintViewer && (
+        <ComplaintViewerModal doc={complaintViewer} isDealer={isDealer} dealers={dealers} myName={myName} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'}
+          mrDocs={mrDocs} onClose={() => setComplaintViewer(null)}
+          onEdit={() => { setComplaintEditor({ initial: complaintViewer }); setComplaintViewer(null) }}
+          onChanged={d => { if (d) setComplaintViewer(d); loadServiceData() }}
+          onOpenMr={m => { setComplaintViewer(null); setMrDoc(m) }}
+          onCreateMr={isDealer ? undefined : c => { if (confirm(t("품질회의에서 MR 로 결정된 건입니까? 이 고객불만 내용으로 MR 을 작성하고 연결합니다."))) createMrFromComplaint(c) }}
+          onOpenCase={isDealer ? undefined : openCaseById}
+          onDeleted={() => { setComplaintViewer(null); loadServiceData() }} />
+      )}
+      {complaintEditor && (
+        <ComplaintEditorModal initial={complaintEditor.initial} isDealer={isDealer} dealers={dealers} dealerCountries={dealerCountries}
+          myDealerCode={myDealerInfo?.code || null} myName={myName} onClose={() => setComplaintEditor(null)}
+          onSaved={async d => { setComplaintEditor(null); await loadServiceData(); setActiveTab('complaints'); setComplaintViewer(d) }} />
       )}
       {installEditor && (
         <InstallEditorModal initial={installEditor.initial} defaultSn={installEditor.sn} dealers={dealers} myName={myName}
@@ -3954,7 +4015,7 @@ const handleLogin = async (e: React.FormEvent) => {
             await loadServiceData()
             if (target === 'case' && reportModalCase && !caseDocIds.includes(d.id)) await addCaseLink(d.id)
             else if (target === 'new') setNewLinkIds(ids => ids.includes(d.id) ? ids : [...ids, d.id])
-            else setDocViewer(d)
+            else openDoc(d)
           }} />
       )}
 
