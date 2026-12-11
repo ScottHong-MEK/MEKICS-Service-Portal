@@ -990,4 +990,10 @@ export const en: Record<string, string> = {
   "대리점에서 요청한 사람": "Dealer contact who requested",
   "설치확인서": "Installation confirmation",
   "보상판매 장비의 설치확인서를 휴대폰 사진이나 스캔본으로 올려 주세요.": "Upload the installation confirmation of the new unit (phone photo or scan).",
+  // ── 복사해서 새 접수 ──
+  '📋 복사해서 새 접수': '📋 Copy to new case',
+  '같은 증상을 다른 시리얼로 접수 — 내용이 채워진 접수 창이 열립니다': 'Register the same issue for another serial — opens a pre-filled intake form',
+  '복사한 접수': 'Copied from',
+  '시리얼 번호만 입력하면 됩니다. 병원·대리점·워런티는 시리얼 기준으로 다시 확인하고, 첨부파일·교체부품 LOT·처리일은 건마다 새로 입력하세요.': 'Just enter the serial number. Hospital, dealer and warranty are re-checked from the serial; attachments, replaced-part LOTs and processing date must be entered for each case.',
+  '같은 내용으로 다음 시리얼을 이어서 접수하시겠습니까?': 'Register the next serial with the same details?',
 }
