@@ -358,7 +358,7 @@ export default function Dashboard() {
   const [showNewServiceModal, setShowNewServiceModal] = useState(false)
   const [newServiceSn, setNewServiceSn] = useState('')
   const [autoFetchedInfo, setAutoFetchedInfo] = useState<{
-    hospital_name: string; product_model: string; isWarrantyIn: boolean; sales_date?: string; shipment_date?: string; dealer_code?: string | null; warranty_end?: string; warranty_basis?: 'install' | 'shipment' | 'manufacture'
+    hospital_name: string; product_model: string; isWarrantyIn: boolean; sales_date?: string; shipment_date?: string; dealer_code?: string | null; warranty_end?: string; warranty_basis?: 'install' | 'shipment' | 'serial' | 'manufacture'; warranty_unknown?: boolean
   }>({ hospital_name: '', product_model: '', isWarrantyIn: true })
 
   const [serviceForm, setServiceForm] = useState({
@@ -760,13 +760,13 @@ const handleLogin = async (e: React.FormEvent) => {
     const model = getModelFromSN(cleanSn, eq?.model_name)
 
     // 보증: 설치확인서 설치일 → 출고일(없으면 매출일) → 제조일, 기본 2년
-    const w = warrantyOf(eq ? { ...eq, shipment_date: eq.shipment_date || sales?.sales_date } : (sales?.sales_date ? { shipment_date: sales.sales_date } : null), inst as Installation | null)
+    const w = warrantyOf({ ...(eq || {}), serial_number: cleanSn, shipment_date: eq?.shipment_date || sales?.sales_date || null }, inst as Installation | null)
     const isWarrantyIn = w ? w.active : true
 
     setAutoFetchedInfo({
       hospital_name: hospital, product_model: model, isWarrantyIn: isWarrantyIn,
       sales_date: sales?.sales_date, shipment_date: eq?.shipment_date, dealer_code: eq?.dealer_code ?? null,
-      warranty_end: w?.end, warranty_basis: w?.basis
+      warranty_end: w?.end, warranty_basis: w?.basis, warranty_unknown: !w
     })
 
     const dealerRegion = eq?.dealer_code ? dealerRegions[eq.dealer_code] : ''
@@ -3084,9 +3084,11 @@ const handleLogin = async (e: React.FormEvent) => {
                     <div><span className="text-slate-500">{t("출고처(대리점):")}</span> <strong className="text-blue-700">{autoFetchedInfo.dealer_code ? `${dealers[autoFetchedInfo.dealer_code] || ''} (${autoFetchedInfo.dealer_code})` : t("생산이력에 없음 (접수 시 자동 등록)")}</strong></div>
                     <div className="col-span-2 pt-1 border-t flex items-center justify-between">
                       <span className="text-slate-500">{t("자동 워런티 판별:")}</span>
-                      <span className={`px-2.5 py-0.5 rounded font-black text-xs ${autoFetchedInfo.isWarrantyIn ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                      {autoFetchedInfo.warranty_unknown
+                        ? <span className="px-2.5 py-0.5 rounded font-black text-xs bg-amber-100 text-amber-800">{t("⚠ 판단 불가 — 보증 여부를 직접 선택하세요")}</span>
+                        : <span className={`px-2.5 py-0.5 rounded font-black text-xs ${autoFetchedInfo.isWarrantyIn ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
                         {autoFetchedInfo.isWarrantyIn ? t("✓ Warranty In (무상보증 이내)") : t("✕ Warranty Out (보증기간 경과/유상)")}
-                      </span>
+                      </span>}
                     </div>
                     {autoFetchedInfo.warranty_end && (
                       <div className="col-span-2 text-[11px] text-slate-500 text-right">~{autoFetchedInfo.warranty_end} · {t(BASIS_LABEL[autoFetchedInfo.warranty_basis || 'shipment'])}</div>

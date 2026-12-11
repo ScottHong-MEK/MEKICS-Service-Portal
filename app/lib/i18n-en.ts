@@ -1000,4 +1000,7 @@ export const en: Record<string, string> = {
   '자동·내부용': 'auto, internal',
   '처리일 − 견적일(접수일). 당일 = 0일. 레포트에는 표시되지 않습니다.': 'Processing date − quote date (received date). Same day = 0. Not shown on the report.',
   '일': ' day(s)',
+  // ── 시리얼 기준 보증 ──
+  '시리얼 기준 (출고일·설치확인서 미등록)': 'Based on serial no. (no shipment date / installation record)',
+  '⚠ 판단 불가 — 보증 여부를 직접 선택하세요': '⚠ Unknown — select warranty status manually',
 }

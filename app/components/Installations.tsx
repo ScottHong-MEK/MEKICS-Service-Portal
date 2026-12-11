@@ -38,18 +38,30 @@ export const defaultWarrantyEnd = (start: string) => {
   d.setUTCFullYear(d.getUTCFullYear() + WARRANTY_YEARS); d.setUTCDate(d.getUTCDate() - 1)
   return toISO(d)
 }
-export type WarrantyInfo = { start: string; end: string; basis: 'install' | 'shipment' | 'manufacture'; active: boolean } | null
-export function warrantyOf(eq: { shipment_date?: string | null; manufacture_date?: string | null } | null | undefined, inst?: Installation | null, onDate?: string): WarrantyInfo {
+export type WarrantyBasis = 'install' | 'shipment' | 'serial' | 'manufacture'
+export type WarrantyInfo = { start: string; end: string; basis: WarrantyBasis; active: boolean } | null
+
+// 시리얼 번호로 제조 연월 추정 (출하 직전 시리얼 라벨 작업 → 시리얼 기준을 출고 기준으로 사용)
+//   예: HFT700TA1E0100 → "A1" 앞 글자 = 연도 (R=2018, S=2019, T=2020 … Z=2026), "A1" 뒤 글자 = 월 (A=1월 … L=12월)
+export function serialMonth(sn?: string | null): string {
+  const m = String(sn || '').toUpperCase().match(/([R-Z])A1([A-L])\d+$/)
+  if (!m) return ''
+  const y = 2018 + m[1].charCodeAt(0) - 'R'.charCodeAt(0)
+  const mo = m[2].charCodeAt(0) - 'A'.charCodeAt(0) + 1
+  return `${y}-${String(mo).padStart(2, '0')}-01`
+}
+export function warrantyOf(eq: { serial_number?: string | null; shipment_date?: string | null; manufacture_date?: string | null } | null | undefined, inst?: Installation | null, onDate?: string): WarrantyInfo {
   const ref = onDate || toISO(new Date())
-  let start = '', end = '', basis: 'install' | 'shipment' | 'manufacture' = 'install'
+  let start = '', end = '', basis: WarrantyBasis = 'install'
   if (inst?.install_date) { start = inst.warranty_start || inst.install_date; end = inst.warranty_end || defaultWarrantyEnd(start) }
   else if (eq?.shipment_date) { start = eq.shipment_date; basis = 'shipment' }
+  else if (serialMonth(eq?.serial_number)) { start = serialMonth(eq?.serial_number); basis = 'serial' }
   else if (eq?.manufacture_date) { start = eq.manufacture_date; basis = 'manufacture' }
   else return null
   if (!end) end = defaultWarrantyEnd(start)
   return { start, end, basis, active: ref <= end }
 }
-export const BASIS_LABEL = { install: '설치확인서 기준', shipment: '출고일 기준 (설치확인서 미등록)', manufacture: '제조일 기준 (참고용)' }
+export const BASIS_LABEL = { install: '설치확인서 기준', shipment: '출고일 기준 (설치확인서 미등록)', serial: '시리얼 기준 (출고일·설치확인서 미등록)', manufacture: '제조일 기준 (참고용)' }
 
 export function WarrantyBadge({ w }: { w: WarrantyInfo }) {
   const { t } = useLang()
