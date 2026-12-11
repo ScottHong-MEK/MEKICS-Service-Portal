@@ -365,7 +365,7 @@ export default function Dashboard() {
     hospital_name: '', contact_person: '', contact_phone: '', email: '',
     symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
     cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas', dealer_code: '',
-    country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '',
+    country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '',
     // 현장에서 바로 처리한 경우: 처리 결과까지 함께 등록
     withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true,
   })
@@ -845,10 +845,11 @@ const handleLogin = async (e: React.FormEvent) => {
       customer_request: serviceForm.customer_request.trim() || null,
       medical_opinion: serviceForm.medical_opinion.trim() || null,
       received_date: serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }),
+      quote_date: serviceForm.quote_date || serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }),
       file_urls: uploadedUrls,
       ...(serviceForm.withResult ? {
         reviewer: myName, cause_analysis: serviceForm.cause_analysis, repair_info: serviceForm.repair_info, resolution_note: serviceForm.repair_info,
-        repair_period: repairDays(serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })),
+        repair_period: repairDays(serviceForm.quote_date || serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })),
         processing_date: serviceForm.processing_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }),
         repair_cost: Number(serviceForm.repair_cost) || 0, inspector: serviceForm.inspector || myName,
         qa_status: serviceForm.submitQa && !isDealer ? 'pending' : 'none',
@@ -881,7 +882,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
+        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
       })
       loadServiceData()
     } else {
@@ -900,7 +901,7 @@ const handleLogin = async (e: React.FormEvent) => {
       cause_code: c.cause_code || 'X', action_code: c.action_code || 'PC00', remark: c.remark || '',
       region: c.region === 'domestic' || c.region === 'overseas' ? c.region : '', dealer_code: c.dealer_code || '',
       country_code: c.country_code || '', early_failure: false, mek_category: c.mek_category || 'service', mek_doc_no: c.mek_doc_no || '',
-      customer_request: c.customer_request || '', medical_opinion: c.medical_opinion || '', received_date: '',
+      customer_request: '', medical_opinion: c.medical_opinion || '', received_date: '', quote_date: '',
       // 원본이 처리완료면 처리 결과도 복사 (처리일·검수자·교체부품 LOT는 건마다 새로)
       withResult: closed, cause_analysis: closed ? (c.cause_analysis || '') : '', repair_info: closed ? (c.repair_info || '') : '',
       repair_period: closed ? (c.repair_period || '') : '', processing_date: '', repair_cost: closed && c.repair_cost ? String(c.repair_cost) : '', inspector: '', submitQa: true,
@@ -2728,7 +2729,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <span className="text-sm bg-rose-50 text-rose-700 px-4 py-1.5 rounded-lg font-bold border border-rose-100">{t("총")}{' '}{allServiceCases.length}{t("건")}</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <button onClick={() => { if (copiedFrom) { setCopiedFrom(null); setNewLinkIds([]); setServiceForm({         hospital_name: '', contact_person: '', contact_phone: '', email: '',         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true       }) } setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
+                    <button onClick={() => { if (copiedFrom) { setCopiedFrom(null); setNewLinkIds([]); setServiceForm({         hospital_name: '', contact_person: '', contact_phone: '', email: '',         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true       }) } setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
                       
                       {t("🛠️ 신규 서비스 접수")}
                     </button>
@@ -3125,9 +3126,15 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">{t("접수일")} <span className="text-[11px] font-normal text-slate-400">{t("기본은 오늘 — 지난 건을 늦게 등록할 때는 실제 접수일로 바꿔 주세요.")}</span></label>
-                <input type="date" value={serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })} onChange={e => setServiceForm({ ...serviceForm, received_date: e.target.value })} className="border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t("접수일")} <span className="text-[11px] font-normal text-slate-400">{t("기본은 오늘 — 지난 건을 늦게 등록할 때는 실제 접수일로 바꿔 주세요.")}</span></label>
+                  <input type="date" value={serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })} onChange={e => setServiceForm({ ...serviceForm, received_date: e.target.value })} className="border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t("견적일")} <span className="text-[11px] font-normal text-slate-400">{t("비우면 접수일과 같게 저장 — 수리 기간 계산 기준")}</span></label>
+                  <input type="date" value={serviceForm.quote_date || serviceForm.received_date || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })} onChange={e => setServiceForm({ ...serviceForm, quote_date: e.target.value })} className="border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
+                </div>
               </div>
 
               <div>
@@ -3227,11 +3234,6 @@ const handleLogin = async (e: React.FormEvent) => {
                   <p className="text-[11px] text-slate-400 mt-1">{t("* 엔터(Enter)로 줄바꿈이 가능하며, 우측 하단을 드래그하여 입력창 크기를 조절할 수 있습니다.")}</p>
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("요청사항")} <span className="text-[11px] font-normal text-slate-400">{t("고객이 요청한 내용 (예: 교체 요청, 수리 요청)")}</span></label>
-                  <textarea rows={2} value={serviceForm.customer_request} onChange={e => setServiceForm({ ...serviceForm, customer_request: e.target.value })}
-                    className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 resize-y focus:border-blue-500 outline-none" />
-                </div>
-                <div>
                   <label className="block font-bold text-slate-700 mb-1">{t("환자 상태에 대한 의료진 의견")}{(serviceForm.mek_category === 'vigilance' || serviceForm.mek_category === 'complaint') && <span className="text-rose-500"> * <span className="text-[11px] font-normal">{t("(의료사고·고객불만 시 필수)")}</span></span>} <span className="text-[11px] font-normal text-slate-400">{t("환자 영향 여부 (예: 사용 중 환자 위해 없음)")}</span></label>
                   <textarea rows={2} value={serviceForm.medical_opinion} onChange={e => setServiceForm({ ...serviceForm, medical_opinion: e.target.value })}
                     className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 resize-y focus:border-blue-500 outline-none" />
@@ -3282,7 +3284,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         </div>
                         <div>
                           <label className="block font-bold text-slate-700 mb-1 text-xs">{t("수리 기간")} <span className="font-normal text-slate-400">({t("자동·내부용")})</span></label>
-                          {(() => { const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }); const d = repairDays(serviceForm.received_date || today, serviceForm.processing_date || today); return (
+                          {(() => { const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }); const d = repairDays(serviceForm.quote_date || serviceForm.received_date || today, serviceForm.processing_date || today); return (
                             <div title={t("처리일 − 견적일(접수일). 당일 = 0일. 레포트에는 표시되지 않습니다.")} className="w-full border-2 border-slate-100 bg-slate-50 rounded-xl px-3 py-2 font-mono font-bold text-slate-600">{d === '' ? '-' : `${d}${t("일")}`}</div>
                           ) })()}
                         </div>
@@ -3588,12 +3590,15 @@ const handleLogin = async (e: React.FormEvent) => {
                         {editMode ? <textarea rows={4} value={ef.problem_description} onChange={e => setEf({ ...ef, problem_description: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.problem_description || '-')}
                       </td>
                     </tr>
+                    {/* 요청사항: 접수 내용과 중복되어 입력 칸 제거 — 예전 건에 값이 있을 때만 표시 */}
+                    {!!String(reportModalCase.customer_request || '').trim() && (
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Requests", "요청사항")}</td>
                       <td colSpan={3} className="p-2 align-top whitespace-pre-line">
                         {editMode ? <textarea rows={2} value={ef.customer_request || ''} onChange={e => setEf({ ...ef, customer_request: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 resize-y" /> : (reportModalCase.customer_request || '-')}
                       </td>
                     </tr>
+                    )}
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Opinion of medical staff on patient condition", "환자 상태에 대한 의료진 의견")}</td>
                       <td colSpan={3} className="p-2 align-top whitespace-pre-line">

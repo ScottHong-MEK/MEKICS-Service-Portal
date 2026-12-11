@@ -1003,4 +1003,6 @@ export const en: Record<string, string> = {
   // ── 시리얼 기준 보증 ──
   '시리얼 기준 (출고일·설치확인서 미등록)': 'Based on serial no. (no shipment date / installation record)',
   '⚠ 판단 불가 — 보증 여부를 직접 선택하세요': '⚠ Unknown — select warranty status manually',
+  '비우면 접수일과 같게 저장 — 수리 기간 계산 기준': 'Defaults to the received date — used to calculate repair days',
+  '견적일': 'Quotation date',
 }
