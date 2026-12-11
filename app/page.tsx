@@ -630,6 +630,9 @@ const handleLogin = async (e: React.FormEvent) => {
     // 이전 계정 데이터 비우기 (대리점 → 본사 계정 전환 시 섞이지 않게)
     setAllServiceCases([]); setEquipments([]); setSalesRecords([]); setLinkedDocs([]); setDownloadFiles([])
     setMyRole(null); setMyLevel('none'); setMyName('')
+    // 대리점 정보 / 거래처 / 사용자 목록도 비움 (다른 계정으로 다시 로그인할 때 이전 계정 정보가 남지 않게)
+    setMyDealerInfo(null); setDealers({}); setDealerRegions({}); setDealerCountries({}); setProfileList([]); setMyProfile(null)
+    setComplaintViewer(null); setComplaintEditor(null); setDocViewer(null); setMrDoc(null); setActiveTab('home')
   }
   // 로그아웃 중이거나 로그인 세션이 없을 때는 조회 오류 알림을 띄우지 않음 (로그아웃 직후 권한 오류 팝업 방지)
   const loggingOut = useRef(false)
