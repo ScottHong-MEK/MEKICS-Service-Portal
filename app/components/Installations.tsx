@@ -42,9 +42,11 @@ export type WarrantyBasis = 'install' | 'shipment' | 'serial' | 'manufacture'
 export type WarrantyInfo = { start: string; end: string; basis: WarrantyBasis; active: boolean } | null
 
 // 시리얼 번호로 제조 연월 추정 (출하 직전 시리얼 라벨 작업 → 시리얼 기준을 출고 기준으로 사용)
-//   예: HFT700TA1E0100 → "A1" 앞 글자 = 연도 (R=2018, S=2019, T=2020 … Z=2026), "A1" 뒤 글자 = 월 (A=1월 … L=12월)
+//   형식: 모델 + 연도 + (A, 의미 없음) + 공장(1=본사, 2=외부 위탁) + 월 + 순번
+//   예: HFT700ZA1K0162 / MTV1KZA1K0162 → Z=2026, A, 1=본사, K=11월, 0162
+//   연도: R=2018, S=2019, T=2020 … Z=2026 (앞쪽도 순서대로: Q=2017, P=2016 …), 월: A=1월 … L=12월
 export function serialMonth(sn?: string | null): string {
-  const m = String(sn || '').toUpperCase().match(/([R-Z])A1([A-L])\d+$/)
+  const m = String(sn || '').toUpperCase().match(/([A-Z])[A-Z][12]([A-L])\d+$/)
   if (!m) return ''
   const y = 2018 + m[1].charCodeAt(0) - 'R'.charCodeAt(0)
   const mo = m[2].charCodeAt(0) - 'A'.charCodeAt(0) + 1
