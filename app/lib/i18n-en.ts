@@ -996,4 +996,8 @@ export const en: Record<string, string> = {
   '복사한 접수': 'Copied from',
   '시리얼 번호만 입력하면 됩니다. 병원·대리점·워런티는 시리얼 기준으로 다시 확인하고, 첨부파일·교체부품 LOT·처리일은 건마다 새로 입력하세요.': 'Just enter the serial number. Hospital, dealer and warranty are re-checked from the serial; attachments, replaced-part LOTs and processing date must be entered for each case.',
   '같은 내용으로 다음 시리얼을 이어서 접수하시겠습니까?': 'Register the next serial with the same details?',
+  // ── 수리 기간 자동 계산 ──
+  '자동·내부용': 'auto, internal',
+  '처리일 − 견적일(접수일). 당일 = 0일. 레포트에는 표시되지 않습니다.': 'Processing date − quote date (received date). Same day = 0. Not shown on the report.',
+  '일': ' day(s)',
 }
