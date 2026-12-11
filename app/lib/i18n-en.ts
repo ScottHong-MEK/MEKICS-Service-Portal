@@ -1005,4 +1005,8 @@ export const en: Record<string, string> = {
   '⚠ 판단 불가 — 보증 여부를 직접 선택하세요': '⚠ Unknown — select warranty status manually',
   '비우면 접수일과 같게 저장 — 수리 기간 계산 기준': 'Defaults to the received date — used to calculate repair days',
   '견적일': 'Quotation date',
+  '생산이력에 없는 시리얼입니다. 장비를 자동 등록하고 계속하시겠습니까?': 'This serial is not in the production history. Register the unit automatically and continue?',
+  '시리얼 번호를 입력해 주세요.': 'Enter the serial number.',
+  '검색 결과': 'Results',
+  '상위 500대만 표시': 'showing first 500',
 }
