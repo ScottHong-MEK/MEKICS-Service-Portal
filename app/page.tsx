@@ -315,6 +315,7 @@ export default function Dashboard() {
   const [uploadingFiles, setUploadingFiles] = useState(false)
   
   const [prodSearch, setProdSearch] = useState('')
+  const [prodFamily, setProdFamily] = useState('all')
   const [prodYear, setProdYear] = useState('all')
   const [prodModel, setProdModel] = useState('all')
   const [prodShip, setProdShip] = useState<'all' | 'shipped' | 'stock' | 'nodata'>('all')
@@ -322,10 +323,6 @@ export default function Dashboard() {
   const [dealerCountries, setDealerCountries] = useState<Record<string, string>>({})   // 거래처 코드 → 3자리 국가코드
   const [dealerRegions, setDealerRegions] = useState<Record<string, string>>({})   // 거래처 코드 → 'domestic' | 'overseas'
   // LOT / 버전 역추적
-  const [traceQuery, setTraceQuery] = useState('')
-  const [traceComponent, setTraceComponent] = useState('all')
-  const [traceResults, setTraceResults] = useState<any[] | null>(null)
-  const [traceLoading, setTraceLoading] = useState(false)
   const [salesSearch, setSalesSearch] = useState('')
 
   // 📅 매출이력 전용 검색/필터 상태
@@ -516,7 +513,15 @@ useEffect(() => {
     openCaseById(id)
   }, [pendingCaseId, session, loading])
 
-  // --- 🔍 생산이력: 서버에서 페이지 단위로 조회 (전체를 화면에 그리지 않음) ---
+  // --- 🔍 생산이력: 제품군 → 모델명 → 연도 → 출고상태 → 검색어 (서버에서 50대씩 조회) ---
+  // 제품군은 회사 홈페이지 Products 분류 기준
+  const PRODUCT_FAMILIES: Record<string, string[]> = {
+    'Respiratory Care': ['HFT500', 'HFT700', 'HFT750', 'HFT751'],
+    'Critical Ventilation': ['MV50', 'MV2000 EVO5', 'MTV1000'],
+    'Patient Monitor': ['MP10', 'MP12', 'MP800', 'MP1000NT Plus', 'MP1300'],
+    'Pulse Oximeter': ['MP110P'],
+    'Humidifier': ['MH100'],
+  }
   const PROD_PAGE = 50
   const [prodPage, setProdPage] = useState(0)
   const [prodRows, setProdRows] = useState<any[]>([])
@@ -524,53 +529,48 @@ useEffect(() => {
   const [prodLoading, setProdLoading] = useState(false)
   const [prodQ, setProdQ] = useState('')                 // 입력 후 0.3초 뒤 반영되는 검색어
   const [prodStats, setProdStats] = useState<{ model_name: string | null; yr: number | null; cnt: number }[]>([])
-  const [compCatalog, setCompCatalog] = useState<{ model_name: string | null; component: string; cnt: number }[]>([])
-  const [traceModel, setTraceModel] = useState('all')
   const [prodReload, setProdReload] = useState(0)
   useEffect(() => { const h = setTimeout(() => { setProdQ(prodSearch.trim()); setProdPage(0) }, 300); return () => clearTimeout(h) }, [prodSearch])
   useEffect(() => {
     if (activeTab !== 'production' || !session) return
-    supabase.from('equipment_model_year_stats').select('*').then(({ data }) => setProdStats(data || []))
-    supabase.from('component_catalog').select('*').then(({ data }) => setCompCatalog(data || []))
+    supabase.rpc('production_catalog').then(({ data }) => setProdStats(data || []))
   }, [activeTab, session, prodReload])
+  const prodModelsFilter = prodModel !== 'all' ? [prodModel] : prodFamily !== 'all' ? PRODUCT_FAMILIES[prodFamily] : null
+  const buildProdArgs = (limit: number, offset: number) => {
+    const q = prodQ.trim()
+    const codes = q ? Object.entries(dealers).filter(([, name]) => String(name || '').toLowerCase().includes(q.toLowerCase())).map(([c]) => c).slice(0, 200) : []
+    return { p_models: prodModelsFilter, p_year: prodYear === 'all' ? null : Number(prodYear), p_ship: prodShip, p_q: q || null, p_dealer_codes: codes.length ? codes : null, p_limit: limit, p_offset: offset }
+  }
   useEffect(() => {
     if (activeTab !== 'production' || !session) return
     let cancelled = false
     ;(async () => {
       setProdLoading(true)
-      let qb = supabase.from('equipments')
-        .select('serial_number, model_name, manufacture_date, dealer_code, shipment_date, board_info, sw_version, status, in_stock', { count: 'exact' })
-      if (prodYear !== 'all') qb = qb.gte('manufacture_date', `${prodYear}-01-01`).lt('manufacture_date', `${Number(prodYear) + 1}-01-01`)
-      if (prodModel !== 'all') qb = qb.eq('model_name', prodModel)
-      if (prodShip === 'shipped') qb = qb.not('dealer_code', 'is', null)
-      if (prodShip === 'stock') qb = qb.eq('in_stock', true)
-      if (prodShip === 'nodata') qb = qb.is('dealer_code', null).or('in_stock.is.null,in_stock.eq.false')
-      const q = prodQ.replace(/[%_,()*]/g, '')
-      if (q) {
-        const like = `%${q}%`
-        const codes = Object.entries(dealers).filter(([, name]) => String(name || '').toLowerCase().includes(q.toLowerCase())).map(([c]) => c).slice(0, 100)
-        const ors = [`serial_number.ilike.${like}`, `model_name.ilike.${like}`, `dealer_code.ilike.${like}`, `board_info.ilike.${like}`, `sw_version.ilike.${like}`]
-        if (codes.length) ors.push(`dealer_code.in.(${codes.map(c => `"${c.replace(/"/g, '')}"`).join(',')})`)
-        qb = qb.or(ors.join(','))
-      }
-      const from = prodPage * PROD_PAGE
-      const { data, count, error } = await qb.order('manufacture_date', { ascending: false, nullsFirst: false }).order('serial_number').range(from, from + PROD_PAGE - 1)
+      const { data, error } = await supabase.rpc('search_equipments', buildProdArgs(PROD_PAGE, prodPage * PROD_PAGE))
       if (cancelled) return
       if (error) alert(`생산이력 조회 실패: ${error.message}`)
-      setProdRows((data || []).map((eq: any) => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) })))
-      setProdTotal(count || 0)
+      const rows = (data || []) as any[]
+      setProdRows(rows.map(eq => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) })))
+      setProdTotal(rows.length ? Number(rows[0].total) : 0)
       setProdLoading(false)
     })()
     return () => { cancelled = true }
-  }, [activeTab, session, prodYear, prodModel, prodShip, prodQ, prodPage, prodReload, dealers])
-  const prodYears = Array.from(new Set(prodStats.filter(r => prodModel === 'all' || r.model_name === prodModel).map(r => r.yr).filter(Boolean))).sort((a, b) => Number(b) - Number(a)).map(String)
-  const prodModels = Object.entries(prodStats.filter(r => prodYear === 'all' || String(r.yr) === prodYear)
-    .reduce((acc: Record<string, number>, r) => { if (r.model_name) acc[r.model_name] = (acc[r.model_name] || 0) + r.cnt; return acc }, {}))
-    .sort((a, b) => a[0].localeCompare(b[0]))
-  const traceModels = Array.from(new Set(compCatalog.map(c => c.model_name).filter(Boolean))).sort() as string[]
-  const traceComponents = Object.entries(compCatalog.filter(c => traceModel === 'all' || c.model_name === traceModel)
-    .reduce((acc: Record<string, number>, c) => { acc[c.component] = (acc[c.component] || 0) + c.cnt; return acc }, {}))
-    .sort((a, b) => b[1] - a[1])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, session, prodFamily, prodModel, prodYear, prodShip, prodQ, prodPage, prodReload, dealers])
+  const exportProdExcel = async () => {
+    if (prodTotal > 20000) return alert(t('20,000대 이하로 조건을 좁혀 주세요.'))
+    const { data, error } = await supabase.rpc('search_equipments', buildProdArgs(20000, 0))
+    if (error) return alert(error.message)
+    const ws = XLSX.utils.json_to_sheet(((data || []) as any[]).map(r => ({
+      SN: r.serial_number, Model: r.model_name, 생산일자: r.manufacture_date, 출고처코드: r.dealer_code || '',
+      출고처: r.dealer_code ? (dealers[r.dealer_code] || '') : '', 출고일: r.shipment_date || '', 상태: r.status, 'LOT/버전 일치': r.matched || '', 'HW/SW 사양': [r.board_info, r.sw_version].filter(Boolean).join(' · '),
+    })))
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Production')
+    XLSX.writeFile(wb, `[MEKICS] 생산이력_${new Date().toISOString().slice(0, 10)}.xlsx`)
+  }
+  const statsIn = (pred: (r: { model_name: string | null; yr: number | null }) => boolean) => prodStats.filter(pred).reduce((n, r) => n + r.cnt, 0)
+  const familyModels = prodFamily === 'all' ? Object.values(PRODUCT_FAMILIES).flat() : PRODUCT_FAMILIES[prodFamily]
+  const prodYears = Array.from(new Set(prodStats.filter(r => !prodModelsFilter || prodModelsFilter.includes(r.model_name || '')).map(r => r.yr).filter(Boolean))).sort((x, y) => Number(y) - Number(x)).map(String)
   const prodPages = Math.max(1, Math.ceil(prodTotal / PROD_PAGE))
 
   // --- 🔍 매출이력 다중 필터링 ---
@@ -1426,44 +1426,6 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   // LOT / HW / SW 버전으로 장비 역추적 (현재 장착 중인 구성품 기준)
-  const handleTrace = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault()
-    const q = traceQuery.trim()
-    if (!q) return
-    setTraceLoading(true)
-    try {
-      const like = `%${q.replace(/[%_,()]/g, '')}%`
-      const rows = await fetchAll((f, t) => {
-        let qb = supabase.from('equipment_components')
-          .select(`serial_number, component, lot, hw_version, sw_version, source, created_at, equipments${traceModel !== 'all' ? '!inner' : ''}(model_name, dealer_code, shipment_date, status)`)
-          .eq('is_current', true)
-          .or(`lot.ilike.${like},hw_version.ilike.${like},sw_version.ilike.${like}`)
-        if (traceComponent !== 'all') qb = qb.eq('component', traceComponent)
-        if (traceModel !== 'all') qb = qb.eq('equipments.model_name', traceModel)
-        return qb.order('serial_number').range(f, t)
-      })
-      setTraceResults(rows)
-    } catch (err: any) {
-      alert(`역추적 조회 실패: ${err.message}`)
-    } finally {
-      setTraceLoading(false)
-    }
-  }
-
-  const exportTraceExcel = () => {
-    if (!traceResults) return
-    const ws = XLSX.utils.json_to_sheet(traceResults.map(r => ({
-      'SN': r.serial_number, '모델': r.equipments?.model_name || '', '구성품': r.component,
-      'LOT': r.lot || '', 'HW': r.hw_version || '', 'SW': r.sw_version || '',
-      '출고처코드': r.equipments?.dealer_code || '', '출고처': dealers[r.equipments?.dealer_code] || '',
-      '출고일': r.equipments?.shipment_date || '', '상태': r.equipments?.status || '',
-      '등록경로': r.source === 'service' ? '서비스 교체' : '생산',
-    })))
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'LOT_Trace')
-    XLSX.writeFile(wb, `MEKICS_LOT역추적_${traceQuery.trim()}_${new Date().toISOString().slice(0, 10)}.xlsx`)
-  }
-
   const handleSearch = async (e?: React.FormEvent, targetSn?: string) => {
     if (e) e.preventDefault()
     const query = (targetSn || serialQuery).trim()
@@ -2549,7 +2511,7 @@ const handleLogin = async (e: React.FormEvent) => {
                               <tr key={c.id} className={`border-b border-slate-100 ${c.is_current ? 'text-slate-800' : 'text-slate-400 line-through decoration-slate-300'}`}>
                                 <td className="p-2.5 font-bold">{c.component}</td>
                                 <td className="p-2.5 font-mono">
-                                  <button type="button" onClick={() => { if (c.lot && !isDealer) { setTraceQuery(c.lot); setTraceComponent(c.component); setActiveTab('production') } }} className="hover:text-blue-600 hover:underline" title={t("이 LOT이 들어간 장비 역추적")}>{c.lot || '-'}</button>
+                                  <button type="button" onClick={() => { if (c.lot && !isDealer) { setProdFamily('all'); setProdModel('all'); setProdYear('all'); setProdShip('all'); setProdSearch(c.lot); setActiveTab('production') } }} className="hover:text-blue-600 hover:underline" title={t("이 LOT이 들어간 장비 역추적")}>{c.lot || '-'}</button>
                                 </td>
                                 <td className="p-2.5 font-mono">{c.hw_version || '-'}</td>
                                 <td className="p-2.5 font-mono">{c.sw_version || '-'}</td>
@@ -2602,100 +2564,50 @@ const handleLogin = async (e: React.FormEvent) => {
                 </button>
               </div>
 
-              {/* 🔎 LOT / 버전 역추적 */}
-              <div className="mb-6 bg-amber-50/60 border border-amber-200 rounded-2xl p-5 space-y-4">
-                <div>
-                  <h4 className="font-black text-amber-900">{t("🔎 LOT / HW·SW 버전 역추적")}</h4>
-                  <p className="text-xs text-amber-800/80 mt-1">{t("특정 LOT이나 버전이 현재 장착된 장비를 찾습니다. (예: VF04-26C1-0100, 1.00.02B, 1.01.00R1) · 필드 액션 / 리콜 대상 파악용")}</p>
-                </div>
-                <form onSubmit={handleTrace} className="flex flex-wrap gap-2">
-                  <select value={traceModel} onChange={e => { setTraceModel(e.target.value); setTraceComponent('all') }} className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
-                    <option value="all">{t("전체 모델")}</option>
-                    {traceModels.map(m => <option key={m} value={m}>{m}</option>)}
+              {/* 🔎 통합 조회: 제품군 → 모델명 → 연도 → 출고상태 → 검색어 (시리얼·거래처·LOT·HW/SW 버전) */}
+              <div className="mb-4 bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select value={prodFamily} onChange={e => { setProdFamily(e.target.value); setProdModel('all'); setProdPage(0) }} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
+                    <option value="all">{t("전체 제품군")} ({statsIn(() => true).toLocaleString()})</option>
+                    {Object.entries(PRODUCT_FAMILIES).map(([f, ms]) => <option key={f} value={f}>{f} ({statsIn(r => ms.includes(r.model_name || '')).toLocaleString()})</option>)}
                   </select>
-                  <select value={traceComponent} onChange={e => setTraceComponent(e.target.value)} className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
-                    <option value="all">{t("전체 구성품")}</option>
-                    {traceComponents.map(([c, n]) => <option key={c} value={c}>{c} ({n.toLocaleString()})</option>)}
+                  <select value={prodModel} onChange={e => { setProdModel(e.target.value); setProdPage(0) }} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
+                    <option value="all">{t("전체 모델명")}</option>
+                    {familyModels.map(m => <option key={m} value={m}>{m} ({statsIn(r => r.model_name === m && (prodYear === 'all' || String(r.yr) === prodYear)).toLocaleString()})</option>)}
                   </select>
-                  <input value={traceQuery} onChange={e => setTraceQuery(e.target.value)} placeholder={t("LOT 또는 HW/SW 버전 입력")} className="flex-1 min-w-[220px] border border-amber-300 rounded-xl px-4 py-2 text-sm font-mono bg-white" />
-                  <button type="submit" disabled={traceLoading} className="bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold px-5 py-2 rounded-xl">{traceLoading ? t("조회 중...") : t("역추적")}</button>
-                  {traceResults && traceResults.length > 0 && (
-                    <button type="button" onClick={exportTraceExcel} className="bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold px-4 py-2 rounded-xl">{t("📄 엑셀")}</button>
+                  <select value={prodYear} onChange={e => { setProdYear(e.target.value); setProdPage(0) }} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
+                    <option value="all">{t("전체 연도")}</option>
+                    {prodYears.map(y => <option key={y} value={y}>{y}{t("년")}</option>)}
+                  </select>
+                  <select value={prodShip} onChange={e => { setProdShip(e.target.value as 'all' | 'shipped' | 'stock' | 'nodata'); setProdPage(0) }} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
+                    <option value="all">{t("전체 출고상태")}</option>
+                    <option value="shipped">{t("출고처 있음")}</option>
+                    <option value="stock">{t("재고")}</option>
+                    <option value="nodata">{t("출고처 정보 없음")}</option>
+                  </select>
+                  <input type="text" value={prodSearch} onChange={e => setProdSearch(e.target.value)}
+                    placeholder={t("🔍 시리얼 번호, 출고처, LOT, HW/SW 버전 검색")}
+                    className="flex-1 min-w-[260px] px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-blue-500 bg-white" />
+                  {(prodFamily !== 'all' || prodModel !== 'all' || prodYear !== 'all' || prodShip !== 'all' || prodSearch) && (
+                    <button onClick={() => { setProdFamily('all'); setProdModel('all'); setProdYear('all'); setProdShip('all'); setProdSearch(''); setProdPage(0) }} className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2 py-2">{t("초기화")}</button>
                   )}
-                </form>
-                {traceResults && (
-                  traceResults.length === 0 ? <p className="text-sm text-slate-500">{t("해당 조건의 장비가 없습니다.")}</p> : (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap gap-2 text-xs">
-                        <span className="bg-white border border-amber-300 rounded-lg px-3 py-1.5 font-black text-amber-900">{t("총")}{' '}{new Set(traceResults.map(r => r.serial_number)).size}{t("대")}</span>
-                        {Object.entries(traceResults.reduce((acc: Record<string, Set<string>>, r: any) => {
-                          const k = r.equipments?.dealer_code ? (dealers[r.equipments.dealer_code] || r.equipments.dealer_code) : '미출고 / 재고'
-                          ;(acc[k] = acc[k] || new Set()).add(r.serial_number); return acc
-                        }, {})).sort((a: any, b: any) => b[1].size - a[1].size).map(([k, v]: any) => (
-                          <span key={k} className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-bold text-slate-700">{k} <span className="text-amber-700">{v.size}</span></span>
-                        ))}
-                      </div>
-                      <div className="overflow-x-auto border border-amber-200 rounded-xl max-h-[320px] overflow-y-auto bg-white">
-                        <table className="w-full text-left text-xs whitespace-nowrap">
-                          <thead className="sticky top-0 bg-amber-100 text-amber-900"><tr><th className="p-2.5">SN</th><th className="p-2.5">{t("모델")}</th><th className="p-2.5">{t("구성품")}</th><th className="p-2.5">LOT</th><th className="p-2.5">HW</th><th className="p-2.5">SW</th><th className="p-2.5">{t("출고처")}</th><th className="p-2.5">{t("출고일")}</th></tr></thead>
-                          <tbody>
-                            {traceResults.map((r: any, i: number) => (
-                              <tr key={i} onClick={() => handleSearch(undefined, r.serial_number)} className="border-b border-slate-100 hover:bg-amber-50 cursor-pointer">
-                                <td className="p-2.5 font-mono font-bold text-blue-700">{r.serial_number}</td>
-                                <td className="p-2.5">{r.equipments?.model_name || '-'}</td>
-                                <td className="p-2.5">{r.component}</td>
-                                <td className="p-2.5 font-mono">{r.lot || '-'}</td>
-                                <td className="p-2.5 font-mono">{r.hw_version || '-'}</td>
-                                <td className="p-2.5 font-mono">{r.sw_version || '-'}</td>
-                                <td className="p-2.5">{r.equipments?.dealer_code ? (dealers[r.equipments.dealer_code] || r.equipments.dealer_code) : '-'}</td>
-                                <td className="p-2.5 font-mono">{r.equipments?.shipment_date || '-'}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )
-                )}
-              </div>
-
-              <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
-                <select value={prodYear} onChange={e => { setProdYear(e.target.value); setProdPage(0) }} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
-                  <option value="all">{t("전체 연도")}</option>
-                  {prodYears.map(y => <option key={y} value={y}>{y}{t("년")}</option>)}
-                </select>
-                <select value={prodModel} onChange={e => { setProdModel(e.target.value); setProdPage(0) }} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
-                  <option value="all">{t("전체 모델")}</option>
-                  {prodModels.map(([m, n]) => <option key={m} value={m}>{m} ({n.toLocaleString()})</option>)}
-                </select>
-                <select value={prodShip} onChange={e => { setProdShip(e.target.value as 'all' | 'shipped' | 'stock' | 'nodata'); setProdPage(0) }} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
-                  <option value="all">{t("전체 출고상태")}</option>
-                  <option value="shipped">{t("출고처 있음")}</option>
-                  <option value="stock">{t("재고")}</option>
-                  <option value="nodata">{t("출고처 정보 없음")}</option>
-                </select>
-                {(prodYear !== 'all' || prodModel !== 'all' || prodShip !== 'all' || prodSearch) && (
-                  <button onClick={() => { setProdYear('all'); setProdModel('all'); setProdShip('all'); setProdSearch(''); setProdPage(0) }} className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2 py-2">{t("초기화")}</button>
-                )}
-                <input
-                  type="text"
-                  placeholder={t("🔍 시리얼 번호, 모델명, 출고처 검색...")}
-                  value={prodSearch}
-                  onChange={(e) => setProdSearch(e.target.value)}
-                  className="w-full md:w-80 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-blue-500 shadow-sm"
-                />
-                <span className="ml-3 self-center text-xs text-slate-500 whitespace-nowrap">{prodLoading ? t("조회 중...") : <>{t("검색 결과")} {prodTotal.toLocaleString()}{t("대")}</>}</span>
+                  <button onClick={exportProdExcel} disabled={prodLoading || prodTotal === 0} className="bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white text-sm font-bold px-4 py-2 rounded-xl">{t("📄 엑셀")}</button>
+                </div>
+                <div className="text-xs text-slate-500">
+                  {prodLoading ? t("조회 중...") : <>{t("검색 결과")} <b className="text-slate-800">{prodTotal.toLocaleString()}</b>{t("대")}</>}
+                  <span className="ml-2 text-slate-400">· {t("LOT·버전으로 검색하면 일치하는 구성품이 표에 표시됩니다 (필드 액션 / 리콜 대상 파악용)")}</span>
+                </div>
               </div>
 
               <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[700px] overflow-y-auto">
                 <table className="w-full text-left text-sm whitespace-nowrap">
                   <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
-                    <tr><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("모델명")}</th><th className="p-4">{t("생산일자")}</th><th className="p-4">{t("출고처")}</th><th className="p-4">{t("출고일")}</th><th className="p-4">{t("HW/SW 사양")}</th><th className="p-4">{t("상태")}</th></tr>
+                    <tr><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("모델명")}</th><th className="p-4">{t("생산일자")}</th><th className="p-4">{t("출고처")}</th><th className="p-4">{t("출고일")}</th><th className="p-4">{prodQ ? t("LOT·버전 일치") : t("HW/SW 사양")}</th><th className="p-4">{t("상태")}</th></tr>
                   </thead>
                   <tbody>
                     {prodRows.map((eq) => (
                       <tr key={eq.serial_number} onClick={() => handleSearch(undefined, eq.serial_number)} className="border-b border-slate-100 hover:bg-blue-50 cursor-pointer transition">
-                        <td className="p-4 font-mono font-bold text-blue-700">{eq.serial_number}</td><td className="p-4 font-bold text-emerald-700">{eq.model_name}</td><td className="p-4 text-slate-600 font-medium">{eq.manufacture_date || '-'}</td><td className="p-4 text-slate-700 font-medium truncate max-w-[220px]">{eq.dealer_code ? (dealers[eq.dealer_code] || eq.dealer_code) : '-'}</td><td className="p-4 text-slate-600 font-mono">{eq.shipment_date || '-'}</td><td className="p-4 text-slate-500 truncate max-w-[300px]">{eq.board_info}{eq.sw_version ? ` · ${eq.sw_version}` : ''}</td><td className="p-4"><span className="bg-white border border-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm">{eq.status}</span></td>
+                        <td className="p-4 font-mono font-bold text-blue-700">{eq.serial_number}</td><td className="p-4 font-bold text-emerald-700">{eq.model_name}</td><td className="p-4 text-slate-600 font-medium">{eq.manufacture_date || '-'}</td><td className="p-4 text-slate-700 font-medium truncate max-w-[220px]">{eq.dealer_code ? (dealers[eq.dealer_code] || eq.dealer_code) : '-'}</td><td className="p-4 text-slate-600 font-mono">{eq.shipment_date || '-'}</td><td className="p-4 text-slate-500 truncate max-w-[360px]" title={eq.matched || ''}>{prodQ && eq.matched ? <span className="font-mono text-amber-700">{eq.matched}</span> : <>{eq.board_info}{eq.sw_version ? ` · ${eq.sw_version}` : ''}</>}</td><td className="p-4"><span className="bg-white border border-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm">{eq.status}</span></td>
                       </tr>
                     ))}
                   </tbody>
