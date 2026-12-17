@@ -1086,4 +1086,10 @@ export const en: Record<string, string> = {
   "재고": "In stock",
   "출고처 정보 없음": "No shipment info",
   "초기화": "Reset",
+  "전체 제품군": "All product lines",
+  "전체 모델명": "All models",
+  "🔍 시리얼 번호, 출고처, LOT, HW/SW 버전 검색": "🔍 Search serial, dealer, LOT, HW/SW version",
+  "LOT·버전으로 검색하면 일치하는 구성품이 표에 표시됩니다 (필드 액션 / 리콜 대상 파악용)": "Searching by LOT or version shows the matching component (for field actions / recalls)",
+  "LOT·버전 일치": "LOT / version match",
+  "20,000대 이하로 조건을 좁혀 주세요.": "Please narrow the filter to 20,000 units or fewer.",
 }
