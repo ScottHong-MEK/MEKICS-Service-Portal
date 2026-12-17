@@ -1682,13 +1682,23 @@ const handleLogin = async (e: React.FormEvent) => {
               const { error } = await supabase.from('equipments').upsert(part.map(sn => ({ serial_number: sn, model_name: getModelFromSN(sn), status: 'Shipped', board_info: '매출 내역 기반 등록', source: 'sales' })), { onConflict: 'serial_number', ignoreDuplicates: true })
               if (error) throw new Error(`장비 자동등록 실패: ${error.message}`)
             }
-            for (const part of chunk(newRows, 500)) {
-              const { error } = await supabase.from('sales_records').insert(part)
-              if (error) throw new Error(`매출 저장 실패: ${error.message}`)
-            }
           }
+          // 장비로 등록된 시리얼의 매출만 저장 (부품·소모품 LOT은 장비가 아니므로 제외 → 외래키 오류 방지)
+          const known = new Set<string>()
+          for (const part of chunk(Array.from(new Set(newRows.map(r => r.serial_number))), 200)) {
+            const { data, error } = await supabase.from('equipments').select('serial_number').in('serial_number', part)
+            if (error) throw new Error(`장비 확인 실패: ${error.message}`)
+            data?.forEach((d: any) => known.add(d.serial_number))
+          }
+          const toInsert = newRows.filter(r => known.has(r.serial_number))
+          const skipped = newRows.length - toInsert.length
+          for (const part of chunk(toInsert, 500)) {
+            const { error } = await supabase.from('sales_records').insert(part)
+            if (error) throw new Error(`매출 저장 실패: ${error.message}`)
+          }
+          if (skipped > 0) alert(`장비 시리얼이 아닌 LOT(부품·소모품 등) ${skipped.toLocaleString()}건은 시리얼별 판매 내역에서 제외했습니다.`)
 
-          setUploadReport({ show: true, type: '매출이력조회', total: rawRows.length, inserted: newRows.length, duplicates })
+          setUploadReport({ show: true, type: '매출이력조회', total: rawRows.length, inserted: toInsert.length, duplicates })
         }
       } catch (err: any) { alert(`파싱 오류: ${err.message}`) } 
       finally { setUploading(false); if(e.target) e.target.value = ''; }
