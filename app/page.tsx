@@ -315,6 +315,9 @@ export default function Dashboard() {
   const [uploadingFiles, setUploadingFiles] = useState(false)
   
   const [prodSearch, setProdSearch] = useState('')
+  const [prodYear, setProdYear] = useState('all')
+  const [prodModel, setProdModel] = useState('all')
+  const [prodShip, setProdShip] = useState<'all' | 'shipped' | 'stock' | 'nodata'>('all')
   const [dealers, setDealers] = useState<Record<string, string>>({})
   const [dealerCountries, setDealerCountries] = useState<Record<string, string>>({})   // 거래처 코드 → 3자리 국가코드
   const [dealerRegions, setDealerRegions] = useState<Record<string, string>>({})   // 거래처 코드 → 'domestic' | 'overseas'
@@ -514,7 +517,14 @@ useEffect(() => {
   }, [pendingCaseId, session, loading])
 
   // --- 🔍 생산이력 검색 필터링 ---
-  const filteredEquipments = equipments.filter((item: any) => {
+  const prodYears = Array.from(new Set(equipments.map((e) => String(e.manufacture_date || '').slice(0, 4)).filter(Boolean))).sort().reverse()
+  const prodModels = Array.from(new Set(equipments.map((e) => String(e.model_name || '')).filter(Boolean))).sort()
+  const filteredEquipments = equipments.filter((item) => {
+    if (prodYear !== 'all' && String(item.manufacture_date || '').slice(0, 4) !== prodYear) return false
+    if (prodModel !== 'all' && item.model_name !== prodModel) return false
+    if (prodShip === 'shipped' && !item.dealer_code) return false
+    if (prodShip === 'stock' && !(item.in_stock === true || (item.status === 'In Stock' && !item.dealer_code && item.in_stock !== false))) return false
+    if (prodShip === 'nodata' && (item.dealer_code || item.in_stock === true)) return false
     const q = prodSearch.trim().toLowerCase().replace(/\s+/g, '')
     if (!q) return true
     const hay = [item.serial_number, item.model_name, item.dealer_code, dealers[item.dealer_code], item.manufacture_date, item.shipment_date, item.status, item.board_info, item.sw_version]
@@ -2604,7 +2614,24 @@ const handleLogin = async (e: React.FormEvent) => {
                 )}
               </div>
 
-              <div className="mb-4 flex justify-end">
+              <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+                <select value={prodYear} onChange={e => setProdYear(e.target.value)} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
+                  <option value="all">{t("전체 연도")}</option>
+                  {prodYears.map(y => <option key={y} value={y}>{y}{t("년")}</option>)}
+                </select>
+                <select value={prodModel} onChange={e => setProdModel(e.target.value)} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
+                  <option value="all">{t("전체 모델")}</option>
+                  {prodModels.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <select value={prodShip} onChange={e => setProdShip(e.target.value as 'all' | 'shipped' | 'stock' | 'nodata')} className="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white">
+                  <option value="all">{t("전체 출고상태")}</option>
+                  <option value="shipped">{t("출고처 있음")}</option>
+                  <option value="stock">{t("재고")}</option>
+                  <option value="nodata">{t("출고처 정보 없음")}</option>
+                </select>
+                {(prodYear !== 'all' || prodModel !== 'all' || prodShip !== 'all' || prodSearch) && (
+                  <button onClick={() => { setProdYear('all'); setProdModel('all'); setProdShip('all'); setProdSearch('') }} className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2 py-2">{t("초기화")}</button>
+                )}
                 <input
                   type="text"
                   placeholder={t("🔍 시리얼 번호, 모델명, 출고처 검색...")}

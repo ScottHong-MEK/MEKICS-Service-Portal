@@ -178,10 +178,15 @@ export function parseProductionHistory(matrix: unknown[][]): ProductionParseResu
       })
     }
 
-    const dealerCode = val(fixed.dealer_code)
+    let dealerCode = val(fixed.dealer_code)
     const dealerName = val(fixed.dealer_name)
+    let stockFlag = val(fixed.in_stock)?.toUpperCase()
+    // OMEGA 특이사항: 출고 정보가 없는 장비는 재고유무(Y/N) 값이 출고거래처코드 칸에 들어옴
+    if (dealerCode && /^[YN]$/i.test(dealerCode) && !dealerName) {
+      stockFlag = stockFlag || dealerCode.toUpperCase()
+      dealerCode = null
+    }
     if (dealerCode) dealers.set(dealerCode, dealerName || dealerCode)
-    const stockFlag = val(fixed.in_stock)?.toUpperCase()
     const shipment = toIsoDate(fixed.shipment_date)
     const returned = toIsoDate(fixed.return_date)
 
@@ -201,7 +206,8 @@ export function parseProductionHistory(matrix: unknown[][]): ProductionParseResu
       return_date: returned,
       in_stock: stockFlag === 'Y' ? true : stockFlag === 'N' ? false : null,
       udi,
-      status: returned ? 'Returned' : (stockFlag === 'Y' || !shipment) ? 'In Stock' : 'Shipped',
+      // 재고유무 N = 재고 아님(출고됨, 거래처 정보 없음)
+      status: returned ? 'Returned' : stockFlag === 'Y' ? 'In Stock' : (stockFlag === 'N' || shipment) ? 'Shipped' : 'In Stock',
     }
     equipments.push(eq)
   }
