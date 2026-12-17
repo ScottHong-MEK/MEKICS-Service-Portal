@@ -95,7 +95,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   useEffect(() => { load() }, [])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const months = useMemo(() => Array.from(new Set(lines.map(l => l.sales_month).filter(Boolean) as string[])).sort(), [lines])
-  useEffect(() => { if (months.length && !from) { setFrom(months[0]); setTo(months[months.length - 1]) } }, [months])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (months.length && !from) { const y = String(new Date().getFullYear()); const ym = months.filter(m => m.startsWith(y)); setFrom(ym[0] || months[0]); setTo(ym[ym.length - 1] || months[months.length - 1]) } }, [months])   // 기본: 올해   // eslint-disable-line react-hooks/exhaustive-deps
 
   // base: 기간 + 품목구분만 적용 (카드용) / rows: 구분까지 적용 (그래프·표용)
   const inPeriod = (l: Line) => { const m = l.sales_month || ''; return !((from && m < from) || (to && m > to)) }
