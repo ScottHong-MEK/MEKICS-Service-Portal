@@ -533,25 +533,38 @@ useEffect(() => {
   useEffect(() => { const h = setTimeout(() => { setProdQ(prodSearch.trim()); setProdPage(0) }, 300); return () => clearTimeout(h) }, [prodSearch])
   useEffect(() => {
     if (activeTab !== 'production' || !session) return
-    supabase.rpc('production_catalog').then(({ data }) => setProdStats(data || []))
+    supabase.from('equipment_model_year_stats').select('*').then(({ data }) => setProdStats(data || []))
   }, [activeTab, session, prodReload])
   const prodModelsFilter = prodModel !== 'all' ? [prodModel] : prodFamily !== 'all' ? PRODUCT_FAMILIES[prodFamily] : null
-  const buildProdArgs = (limit: number, offset: number) => {
-    const q = prodQ.trim()
-    const codes = q ? Object.entries(dealers).filter(([, name]) => String(name || '').toLowerCase().includes(q.toLowerCase())).map(([c]) => c).slice(0, 200) : []
-    return { p_models: prodModelsFilter, p_year: prodYear === 'all' ? null : Number(prodYear), p_ship: prodShip, p_q: q || null, p_dealer_codes: codes.length ? codes : null, p_limit: limit, p_offset: offset }
+  // 필터 조건을 쿼리에 적용 (시리얼 · 출고처만 검색)
+  const applyProdFilters = (qb: any) => {
+    if (prodModelsFilter) qb = qb.in('model_name', prodModelsFilter)
+    if (prodYear !== 'all') qb = qb.gte('manufacture_date', `${prodYear}-01-01`).lt('manufacture_date', `${Number(prodYear) + 1}-01-01`)
+    if (prodShip === 'shipped') qb = qb.not('dealer_code', 'is', null)
+    if (prodShip === 'stock') qb = qb.eq('in_stock', true)
+    if (prodShip === 'nodata') qb = qb.is('dealer_code', null).or('in_stock.is.null,in_stock.eq.false')
+    const q = prodQ.replace(/[%_,()*"]/g, '').trim()
+    if (q) {
+      const like = `%${q}%`
+      const codes = Object.entries(dealers).filter(([, name]) => String(name || '').toLowerCase().includes(q.toLowerCase())).map(([c]) => c).slice(0, 100)
+      const ors = [`serial_number.ilike.${like}`, `dealer_code.ilike.${like}`]
+      if (codes.length) ors.push(`dealer_code.in.(${codes.map(c => `"${c}"`).join(',')})`)
+      qb = qb.or(ors.join(','))
+    }
+    return qb.order('manufacture_date', { ascending: false, nullsFirst: false }).order('serial_number')
   }
+  const PROD_COLS = 'serial_number, model_name, manufacture_date, dealer_code, shipment_date, board_info, sw_version, status, in_stock'
   useEffect(() => {
     if (activeTab !== 'production' || !session) return
     let cancelled = false
     ;(async () => {
       setProdLoading(true)
-      const { data, error } = await supabase.rpc('search_equipments', buildProdArgs(PROD_PAGE, prodPage * PROD_PAGE))
+      const from = prodPage * PROD_PAGE
+      const { data, count, error } = await applyProdFilters(supabase.from('equipments').select(PROD_COLS, { count: 'exact' })).range(from, from + PROD_PAGE - 1)
       if (cancelled) return
       if (error) alert(`생산이력 조회 실패: ${error.message}`)
-      const rows = (data || []) as any[]
-      setProdRows(rows.map(eq => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) })))
-      setProdTotal(rows.length ? Number(rows[0].total) : 0)
+      setProdRows(((data || []) as any[]).map(eq => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) })))
+      setProdTotal(count || 0)
       setProdLoading(false)
     })()
     return () => { cancelled = true }
@@ -559,11 +572,10 @@ useEffect(() => {
   }, [activeTab, session, prodFamily, prodModel, prodYear, prodShip, prodQ, prodPage, prodReload, dealers])
   const exportProdExcel = async () => {
     if (prodTotal > 20000) return alert(t('20,000대 이하로 조건을 좁혀 주세요.'))
-    const { data, error } = await supabase.rpc('search_equipments', buildProdArgs(20000, 0))
-    if (error) return alert(error.message)
-    const ws = XLSX.utils.json_to_sheet(((data || []) as any[]).map(r => ({
+    const rows = await fetchAll((f, tt) => applyProdFilters(supabase.from('equipments').select(PROD_COLS)).range(f, tt))
+    const ws = XLSX.utils.json_to_sheet((rows as any[]).map(r => ({
       SN: r.serial_number, Model: r.model_name, 생산일자: r.manufacture_date, 출고처코드: r.dealer_code || '',
-      출고처: r.dealer_code ? (dealers[r.dealer_code] || '') : '', 출고일: r.shipment_date || '', 상태: r.status, 'LOT/버전 일치': r.matched || '', 'HW/SW 사양': [r.board_info, r.sw_version].filter(Boolean).join(' · '),
+      출고처: r.dealer_code ? (dealers[r.dealer_code] || '') : '', 출고일: r.shipment_date || '', 상태: r.status, 'HW/SW 사양': [r.board_info, r.sw_version].filter(Boolean).join(' · '),
     })))
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Production')
     XLSX.writeFile(wb, `[MEKICS] 생산이력_${new Date().toISOString().slice(0, 10)}.xlsx`)
@@ -2511,7 +2523,7 @@ const handleLogin = async (e: React.FormEvent) => {
                               <tr key={c.id} className={`border-b border-slate-100 ${c.is_current ? 'text-slate-800' : 'text-slate-400 line-through decoration-slate-300'}`}>
                                 <td className="p-2.5 font-bold">{c.component}</td>
                                 <td className="p-2.5 font-mono">
-                                  <button type="button" onClick={() => { if (c.lot && !isDealer) { setProdFamily('all'); setProdModel('all'); setProdYear('all'); setProdShip('all'); setProdSearch(c.lot); setActiveTab('production') } }} className="hover:text-blue-600 hover:underline" title={t("이 LOT이 들어간 장비 역추적")}>{c.lot || '-'}</button>
+                                  {c.lot || '-'}
                                 </td>
                                 <td className="p-2.5 font-mono">{c.hw_version || '-'}</td>
                                 <td className="p-2.5 font-mono">{c.sw_version || '-'}</td>
@@ -2586,7 +2598,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <option value="nodata">{t("출고처 정보 없음")}</option>
                   </select>
                   <input type="text" value={prodSearch} onChange={e => setProdSearch(e.target.value)}
-                    placeholder={t("🔍 시리얼 번호, 출고처, LOT, HW/SW 버전 검색")}
+                    placeholder={t("🔍 시리얼 번호, 출고처 검색")}
                     className="flex-1 min-w-[260px] px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-blue-500 bg-white" />
                   {(prodFamily !== 'all' || prodModel !== 'all' || prodYear !== 'all' || prodShip !== 'all' || prodSearch) && (
                     <button onClick={() => { setProdFamily('all'); setProdModel('all'); setProdYear('all'); setProdShip('all'); setProdSearch(''); setProdPage(0) }} className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2 py-2">{t("초기화")}</button>
@@ -2595,19 +2607,18 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
                 <div className="text-xs text-slate-500">
                   {prodLoading ? t("조회 중...") : <>{t("검색 결과")} <b className="text-slate-800">{prodTotal.toLocaleString()}</b>{t("대")}</>}
-                  <span className="ml-2 text-slate-400">· {t("LOT·버전으로 검색하면 일치하는 구성품이 표에 표시됩니다 (필드 액션 / 리콜 대상 파악용)")}</span>
                 </div>
               </div>
 
               <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[700px] overflow-y-auto">
                 <table className="w-full text-left text-sm whitespace-nowrap">
                   <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
-                    <tr><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("모델명")}</th><th className="p-4">{t("생산일자")}</th><th className="p-4">{t("출고처")}</th><th className="p-4">{t("출고일")}</th><th className="p-4">{prodQ ? t("LOT·버전 일치") : t("HW/SW 사양")}</th><th className="p-4">{t("상태")}</th></tr>
+                    <tr><th className="p-4">{t("시리얼 번호")}</th><th className="p-4">{t("모델명")}</th><th className="p-4">{t("생산일자")}</th><th className="p-4">{t("출고처")}</th><th className="p-4">{t("출고일")}</th><th className="p-4">{t("HW/SW 사양")}</th><th className="p-4">{t("상태")}</th></tr>
                   </thead>
                   <tbody>
                     {prodRows.map((eq) => (
                       <tr key={eq.serial_number} onClick={() => handleSearch(undefined, eq.serial_number)} className="border-b border-slate-100 hover:bg-blue-50 cursor-pointer transition">
-                        <td className="p-4 font-mono font-bold text-blue-700">{eq.serial_number}</td><td className="p-4 font-bold text-emerald-700">{eq.model_name}</td><td className="p-4 text-slate-600 font-medium">{eq.manufacture_date || '-'}</td><td className="p-4 text-slate-700 font-medium truncate max-w-[220px]">{eq.dealer_code ? (dealers[eq.dealer_code] || eq.dealer_code) : '-'}</td><td className="p-4 text-slate-600 font-mono">{eq.shipment_date || '-'}</td><td className="p-4 text-slate-500 truncate max-w-[360px]" title={eq.matched || ''}>{prodQ && eq.matched ? <span className="font-mono text-amber-700">{eq.matched}</span> : <>{eq.board_info}{eq.sw_version ? ` · ${eq.sw_version}` : ''}</>}</td><td className="p-4"><span className="bg-white border border-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm">{eq.status}</span></td>
+                        <td className="p-4 font-mono font-bold text-blue-700">{eq.serial_number}</td><td className="p-4 font-bold text-emerald-700">{eq.model_name}</td><td className="p-4 text-slate-600 font-medium">{eq.manufacture_date || '-'}</td><td className="p-4 text-slate-700 font-medium truncate max-w-[220px]">{eq.dealer_code ? (dealers[eq.dealer_code] || eq.dealer_code) : '-'}</td><td className="p-4 text-slate-600 font-mono">{eq.shipment_date || '-'}</td><td className="p-4 text-slate-500 truncate max-w-[300px]">{eq.board_info}{eq.sw_version ? ` · ${eq.sw_version}` : ''}</td><td className="p-4"><span className="bg-white border border-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm">{eq.status}</span></td>
                       </tr>
                     ))}
                   </tbody>
