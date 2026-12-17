@@ -1102,4 +1102,5 @@ export const en: Record<string, string> = {
   "등록된 가격표가 없습니다. 본사에 문의해 주세요.": "No price list yet. Please contact MEKICS HQ.",
   "등록된 가격표가 없습니다.": "No price list yet.",
   "사진 변경": "Change photo",
+  "팝업이 차단되었습니다. 팝업을 허용해 주세요.": "Pop-up blocked. Please allow pop-ups.",
 }
