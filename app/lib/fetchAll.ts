@@ -6,18 +6,26 @@
 
 const PAGE = 1000
 
+// 4페이지(4,000건)씩 동시에 요청해서 대량 데이터도 빨리 가져옵니다.
+const PARALLEL = 4
+
 export async function fetchAll<T = any>(
   query: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
 ): Promise<T[]> {
   const all: T[] = []
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await query(from, from + PAGE - 1)
-    if (error) throw new Error(error.message)
-    if (!data || data.length === 0) break
-    all.push(...data)
-    if (data.length < PAGE) break
+  for (let start = 0; ; start += PAGE * PARALLEL) {
+    const results = await Promise.all(
+      Array.from({ length: PARALLEL }, (_, k) => query(start + k * PAGE, start + (k + 1) * PAGE - 1))
+    )
+    let done = false
+    for (const { data, error } of results) {
+      if (error) throw new Error(error.message)
+      if (done) continue
+      all.push(...(data || []))
+      if (!data || data.length < PAGE) done = true
+    }
+    if (done) return all
   }
-  return all
 }
 
 // 배열을 n개씩 나누기 (대량 insert / in() 조회용)
