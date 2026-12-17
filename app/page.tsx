@@ -326,8 +326,8 @@ export default function Dashboard() {
   const [salesSearch, setSalesSearch] = useState('')
 
   // 📅 매출이력 전용 검색/필터 상태
-  const [salesStartDate, setSalesStartDate] = useState('')
-  const [salesEndDate, setSalesEndDate] = useState('')
+  const [salesStartDate, setSalesStartDate] = useState(`${new Date().getFullYear()}-01-01`)   // 기본: 올해
+  const [salesEndDate, setSalesEndDate] = useState(`${new Date().getFullYear()}-12-31`)
   const [salesMarketFilter, setSalesMarketFilter] = useState<'all' | '국내' | '해외'>('all')
   const [salesManagerFilter, setSalesManagerFilter] = useState('all')
 
@@ -1710,7 +1710,7 @@ const handleLogin = async (e: React.FormEvent) => {
   const targets = { domestic: 63.21, overseasAgency: 28.03, domesticService: 3.75, overseasService: 8.05, ckd: 20.48, india: 23.92, turkey: 15.44, japan: 9.34, usa: 32.26 }
   const actuals = { domestic: 0, overseasAgency: 0, domesticService: 0, overseasService: 0, ckd: 0, india: 0, turkey: 0, japan: 0, usa: 0 }
 
-  salesRecords.forEach(s => {
+  salesRecords.filter(s => String(s.sales_date || '').startsWith(currentYear)).forEach(s => {
     const amtIn100M = (Number(s.amount) || 0) / 100000000 
     const country = s.currency || ''; const isService = s.item_type === '서비스'
     if (s.market_type === '국내') {
@@ -1775,7 +1775,7 @@ const handleLogin = async (e: React.FormEvent) => {
   const domesticIssueMap: Record<string, { model: string; desc: string; cases: any[] }> = {}
   const overseasIssueMap: Record<string, { model: string; desc: string; cases: any[] }> = {}
 
-  allServiceCases.forEach(sc => {
+  allServiceCases.filter(sc => caseDate(sc).startsWith(currentYear)).forEach(sc => {
     const eq = equipments.find(e => e.serial_number === sc.serial_number)
     const model = eq ? eq.model_name : getModelFromSN(sc.serial_number, sc.product_model)
     const desc = sc.symptom || sc.issue_description || '기타 고장'
@@ -1811,22 +1811,23 @@ const handleLogin = async (e: React.FormEvent) => {
   const myQaQueue = allServiceCases.filter(c => canActOn(c.qa_status))
   const casesThisYear = allServiceCases.filter(c => caseDate(c).startsWith(currentYear))
   const linkedThisYear = casesThisYear.filter(c => c.link_complaint || c.link_mr)
-  const qaBreakdown = (['none', 'pending', 'reviewed', 'approved', 'rejected'] as const).map(k => ({ k, n: allServiceCases.filter(c => (c.qa_status || 'none') === k).length }))
-  const qaTotal = Math.max(1, allServiceCases.length)
+  const qaBreakdown = (['none', 'pending', 'reviewed', 'approved', 'rejected'] as const).map(k => ({ k, n: casesThisYear.filter(c => (c.qa_status || 'none') === k).length }))
+  const qaTotal = Math.max(1, casesThisYear.length)
+  const eqThisYear = equipments.filter((e: any) => String(e.manufacture_date || '').startsWith(currentYear)).length
   const eqModelBySn = new Map<string, string>(equipments.map((e: any) => [e.serial_number, e.model_name || e.product_model] as [string, string]))
   const modelOfCase = (c: any) => eqModelBySn.get(c.serial_number) || getModelFromSN(c.serial_number || '', c.product_model)
   const modelCountMap: Record<string, number> = {}
   casesThisYear.forEach(c => { const m = modelOfCase(c); modelCountMap[m] = (modelCountMap[m] || 0) + 1 })
   const modelCounts = Object.entries(modelCountMap).sort((a, b) => b[1] - a[1]).slice(0, 6)
   const modelMax = Math.max(1, ...modelCounts.map(([, n]) => n))
-  const monthTrend = Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(homeNow.getFullYear(), homeNow.getMonth() - 5 + i, 1)
+  const monthTrend = Array.from({ length: homeNow.getMonth() + 1 }, (_, i) => {
+    const d = new Date(homeNow.getFullYear(), i, 1)
     const key = ymOf(d)
     return { key, label: lang === 'ko' ? `${d.getMonth() + 1}월` : d.toLocaleString('en-US', { month: 'short' }), n: allServiceCases.filter(c => caseYM(c) === key).length }
   })
   const trendMax = Math.max(1, ...monthTrend.map(m => m.n))
   const recentCases = allServiceCases.slice(0, 7)
-  const recentLinked = allServiceCases.filter(c => c.link_complaint || c.link_mr).slice(0, 4)
+  const recentLinked = linkedThisYear.slice(0, 4)
   const BAR_COLORS = ['bg-blue-600', 'bg-teal-500', 'bg-indigo-400', 'bg-amber-500', 'bg-slate-400', 'bg-rose-400']
   const QA_BAR: Record<string, string> = { none: 'bg-slate-300', pending: 'bg-amber-400', reviewed: 'bg-sky-400', approved: 'bg-emerald-500', rejected: 'bg-rose-500' }
   const goService = (f: 'all' | 'none' | 'pending' | 'reviewed' | 'rejected' | 'approved' = 'all', st: 'all' | 'open' | 'closed' = 'all') => { setQaFilter(f); setStatusFilter(st); setCaseSearch(''); setActiveTab('service'); setSearchResult(null) }
@@ -2077,9 +2078,9 @@ const handleLogin = async (e: React.FormEvent) => {
                   <p className="text-xs text-slate-500 mt-1">{t("결재 대기 + 검토 완료")}</p>
                 </button>
                 <button onClick={() => { setActiveTab('production'); setSearchResult(null) }} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-teal-300 hover:shadow transition">
-                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-teal-500"></span>{t("등록 장비 (SN)")}</p>
-                  <p className="text-3xl font-black text-slate-800 mt-2">{equipments.length.toLocaleString()}<span className="text-sm font-bold text-slate-400 ml-1">{t("대")}</span></p>
-                  <p className="text-xs text-slate-500 mt-1">{t("생산이력 연동")}</p>
+                  <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-teal-500"></span>{t("올해 생산 장비")} ({currentYear})</p>
+                  <p className="text-3xl font-black text-slate-800 mt-2">{eqThisYear.toLocaleString()}<span className="text-sm font-bold text-slate-400 ml-1">{t("대")}</span></p>
+                  <p className="text-xs text-slate-500 mt-1">{t("전체 등록")} {equipments.length.toLocaleString()}{t("대")}</p>
                 </button>
               </div>
 
@@ -2115,7 +2116,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex justify-between items-center mb-4">
-                    <h4 className="font-black text-slate-800">{t("QA 결재 현황")}</h4>
+                    <h4 className="font-black text-slate-800">{t("QA 결재 현황")} <span className="text-xs font-medium text-slate-400">({currentYear})</span></h4>
                     <button onClick={() => goService('pending')} className="text-xs font-bold text-blue-600 hover:underline">{t("결재하러 가기 →")}</button>
                   </div>
                   <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 mb-4">
@@ -2163,7 +2164,7 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-                  <h4 className="font-black text-slate-800 mb-4">{t("월별 접수 추이")} <span className="text-xs font-medium text-slate-400">({t("최근 6개월")})</span></h4>
+                  <h4 className="font-black text-slate-800 mb-4">{t("월별 접수 추이")} <span className="text-xs font-medium text-slate-400">({currentYear})</span></h4>
                   <div className="h-40 flex items-end gap-3">
                     {monthTrend.map(m => (
                       <div key={m.key} className="flex-1 flex flex-col items-center justify-end h-full">
@@ -2177,7 +2178,7 @@ const handleLogin = async (e: React.FormEvent) => {
 
                 <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                   <div className="flex justify-between items-center mb-4">
-                    <h4 className="font-black text-slate-800">{t("🚨 주요 고장 증상 TOP 5")}</h4>
+                    <h4 className="font-black text-slate-800">{t("🚨 주요 고장 증상 TOP 5")} <span className="text-xs font-medium text-slate-400">({currentYear})</span></h4>
                     <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-bold">
                       <button onClick={() => setIssueTab('domestic')} className={`px-3 py-1 rounded-md transition ${issueTab === 'domestic' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500'}`}>{t("국내")}</button>
                       <button onClick={() => setIssueTab('overseas')} className={`px-3 py-1 rounded-md transition ${issueTab === 'overseas' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500'}`}>{t("해외")}</button>

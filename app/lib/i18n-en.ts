@@ -1092,4 +1092,6 @@ export const en: Record<string, string> = {
   "LOT·버전으로 검색하면 일치하는 구성품이 표에 표시됩니다 (필드 액션 / 리콜 대상 파악용)": "Searching by LOT or version shows the matching component (for field actions / recalls)",
   "LOT·버전 일치": "LOT / version match",
   "20,000대 이하로 조건을 좁혀 주세요.": "Please narrow the filter to 20,000 units or fewer.",
+  "올해 생산 장비": "Produced this year",
+  "전체 등록": "Total registered",
 }
