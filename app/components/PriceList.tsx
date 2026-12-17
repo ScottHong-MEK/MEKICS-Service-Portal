@@ -32,6 +32,21 @@ const photoSrc = (u: string | null | undefined) => !u ? '' : /^https?:/.test(u) 
 const fmt = (v: number | null | undefined, cur = 'USD') => v === null || v === undefined ? '-' : `${cur === 'EUR' ? '€' : '$'} ${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string)).replace(/\n/g, '<br/>')
 
+
+// 큰 사진은 올리기 전에 줄임 (긴 변 1600px, JPEG, 투명 배경은 흰색)
+const shrinkImage = (f: File, max = 1600): Promise<Blob> => new Promise((resolve) => {
+  const img = new Image()
+  img.onload = () => {
+    const r = Math.min(1, max / Math.max(img.width, img.height))
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r)
+    const ctx = c.getContext('2d')!; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height)
+    c.toBlob(b => resolve(b || f), 'image/jpeg', 0.88)
+    URL.revokeObjectURL(img.src)
+  }
+  img.onerror = () => resolve(f)
+  img.src = URL.createObjectURL(f)
+})
+
 export function PriceListTab({ isDealer, canEdit }: { isDealer: boolean; canEdit: boolean }) {
   const { t } = useLang()
   const [items, setItems] = useState<Item[]>([])
@@ -130,10 +145,11 @@ export function PriceListTab({ isDealer, canEdit }: { isDealer: boolean; canEdit
     const key = tg.kind === 'item' ? tg.item!.order_code : `cover-${tg.model}`
     setBusy(key)
     try {
-      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase()
+      const blob = await shrinkImage(f)
+      const ext = blob.type === 'image/jpeg' ? 'jpg' : (f.name.split('.').pop() || 'jpg').toLowerCase()
       const stamp = new Date().getTime()
       const path = tg.kind === 'item' ? `${tg.item!.model}/${tg.item!.order_code}_${stamp}.${ext}` : `_covers/${tg.model}_${stamp}.${ext}`
-      const up = await supabase.storage.from(BUCKET).upload(path, f, { upsert: true, contentType: f.type })
+      const up = await supabase.storage.from(BUCKET).upload(path, blob, { upsert: true, contentType: blob.type || f.type })
       if (up.error) throw up.error
       const url = supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl
       if (tg.kind === 'item') {
