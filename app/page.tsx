@@ -19,6 +19,7 @@ import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_
 import { DealersTab, DealerPicker } from './components/Dealers'
 import { TradeInsTab } from './components/TradeIns'
 import { SalesAnalysisTab, inSeg, isChinaExit } from './components/SalesAnalysis'
+import { PriceListTab } from './components/PriceList'
 import { ALPHA3_OPTIONS, toAlpha3 } from './lib/countries'
 import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
 
@@ -289,7 +290,7 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'dealerhome' | 'production' | 'sales' | 'analysis' | 'service' | 'complaints' | 'mr' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip' | 'tradein'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'dealerhome' | 'production' | 'sales' | 'analysis' | 'service' | 'complaints' | 'mr' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip' | 'tradein' | 'pricelist'>('home')
 
   const [navOpen, setNavOpen] = useState(false)   // 모바일: 왼쪽 메뉴 열기/닫기
   const [myDealerInfo, setMyDealerInfo] = useState<{ code: string; name: string; country: string; region: string; handled_models: string[] } | null>(null)   // 대리점 계정: 내 대리점
@@ -1971,7 +1972,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출 분석', analysis: '💰 매출 분석', service: '🛠️ 서비스 현황', complaints: '📣 고객불만', mr: '📝 MR (Modification Request)', dealerhome: '🏠 대시보드', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터', myequip: '📦 내 장비', tradein: '🔁 보상판매'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출 분석', analysis: '💰 매출 분석', service: '🛠️ 서비스 현황', complaints: '📣 고객불만', mr: '📝 MR (Modification Request)', dealerhome: '🏠 대시보드', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터', myequip: '📦 내 장비', tradein: '🔁 보상판매', pricelist: '💲 부품 가격표'
   }
 
   return (
@@ -2023,6 +2024,7 @@ const handleLogin = async (e: React.FormEvent) => {
           {!isDealer && (<button onClick={() => { setActiveTab('tradein'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'tradein' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔁 보상판매")}</button>)}
           {!isDealer && (<button onClick={() => { setActiveTab('dealers'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealers' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏢 거래처 관리")}</button>)}
           <button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>
+          <button onClick={() => { setActiveTab('pricelist'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'pricelist' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💲 부품 가격표")}</button>
           <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
         </nav>
 
@@ -2786,6 +2788,9 @@ const handleLogin = async (e: React.FormEvent) => {
               reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
           )}
 
+          {activeTab === 'pricelist' && (
+            <PriceListTab isDealer={isDealer} canEdit={!isDealer} />
+          )}
           {activeTab === 'tradein' && !isDealer && (
             <TradeInsTab dealers={dealers} isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames} />
           )}
