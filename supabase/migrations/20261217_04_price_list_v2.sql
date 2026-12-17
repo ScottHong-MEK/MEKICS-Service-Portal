@@ -1,0 +1,4 @@
+-- 가격표 v2 (2026-12-17 적용): 변경 이력(price_history + 트리거), 설정(price_settings: eur_rate=0.9),
+-- 모델 카드(price_models), 거래처 통화(dealers.price_currency), 거래처 특별가(price_special),
+-- my_price_list(): 특별가 > 등급가, EUR 이면 × eur_rate
+-- (Supabase 마이그레이션 'price_list_v2' 로 적용됨 — 전체 SQL은 Supabase 마이그레이션 기록 참고)

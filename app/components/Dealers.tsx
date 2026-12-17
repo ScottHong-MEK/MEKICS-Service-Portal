@@ -17,6 +17,7 @@ export type Dealer = {
   region: 'domestic' | 'overseas' | null; grade: DealerGrade | null
   address: string | null; note: string | null; updated_at?: string | null
   handled_models?: string[] | null
+  price_currency?: string | null
 }
 export type DealerContact = {
   id?: string; dealer_code: string; name: string; position: string | null
@@ -34,9 +35,9 @@ const REGION_LABEL = { domestic: '국내', overseas: '해외' } as const
 export const HQ_CODE = 'HQ'   // 본사 직접 서비스
 // 취급 장비 (거래처별 복수 선택)
 // 취급 장비 — 앞: 호흡기·HFT, 뒤: 환자감시장치 등 (OMEGA 제품구분 기준)
-export const HANDLED_MODELS = ['HFT700', 'HFT750', 'HFT751', 'MV2000 EVO5', 'MTV1000', 'MV50', 'MH100', 'LF100', 'MNC100', 'MP10', 'MP12', 'MP110P', 'MP800', 'MP1000 NT Plus']
+export const HANDLED_MODELS = ['HFT500', 'HFT700', 'HFT750', 'HFT751', 'MV2000 EVO5', 'MTV1000', 'MV50', 'MH100', 'LF100', 'MNC100', 'MP10', 'MP12', 'MP110P', 'MP800', 'MP1000NT Plus', 'MP1300']
 
-const emptyDealer = (): Dealer => ({ code: '', name: '', country: '', is_active: true, region: 'overseas', grade: null, address: '', note: '', handled_models: [] })
+const emptyDealer = (): Dealer => ({ code: '', name: '', country: '', is_active: true, region: 'overseas', grade: null, address: '', note: '', handled_models: [], price_currency: 'USD' })
 const emptyContact = (code: string): DealerContact => ({ dealer_code: code, name: '', position: '', phone: '', email: '', is_primary: false, note: '' })
 
 export function GradeBadge({ grade }: { grade: DealerGrade | null }) {
@@ -313,6 +314,7 @@ function DealerEditorModal({ initial, isNew, isAdmin, existingCodes, initialCont
       code, name: d.name.trim(), country: d.country?.trim() || null, is_active: d.is_active,
       region: d.region, grade: d.grade || null, address: d.address?.trim() || null, note: d.note?.trim() || null,
       handled_models: HANDLED_MODELS.filter(m => (d.handled_models || []).includes(m)),
+      price_currency: d.price_currency === 'EUR' ? 'EUR' : 'USD',
       updated_at: new Date().toISOString(),
     }
     const res = isNew
@@ -390,6 +392,13 @@ function DealerEditorModal({ initial, isNew, isAdmin, existingCodes, initialCont
               <option value="exclusive">{t('독점')}</option>
               <option value="non_exclusive">{t('비독점')}</option>
               <option value="partner">{t('파트너')}</option>
+            </select>
+          </div>
+          <div>
+            <label className={lbl}>{t('가격표 통화')}</label>
+            <select value={d.price_currency || 'USD'} onChange={e => setF('price_currency', e.target.value)} className={inp}>
+              <option value="USD">USD ($)</option>
+              <option value="EUR">EUR (€)</option>
             </select>
           </div>
           <div>
