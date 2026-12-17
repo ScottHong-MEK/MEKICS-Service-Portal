@@ -86,6 +86,47 @@ export function PriceListTab({ isDealer, canEdit }: { isDealer: boolean; canEdit
     XLSX.writeFile(wb, `[MEKICS] ${model} Spare Parts Price List.xlsx`)
   }
 
+  // PDF: 인쇄용 새 창을 열고 '인쇄 → PDF로 저장' (사진 포함, 등급 1개 기준)
+  const [pdfGrade, setPdfGrade] = useState<'exclusive' | 'non_exclusive' | 'partner' | 'branch'>('exclusive')
+  const exportPdf = () => {
+    const g = isDealer ? grade : pdfGrade
+    const priceOf = (i: Item) => isDealer ? i.price : g === 'exclusive' ? i.price_exclusive : g === 'non_exclusive' ? i.price_authorized : g === 'partner' ? i.price_partner : i.price_branch
+    const esc = (v: unknown) => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string)).replace(/\n/g, '<br/>')
+    const abs = (u: string | null) => { const src = photoSrc(u); return !src ? '' : /^https?:/.test(src) ? src : `${window.location.origin}${src}` }
+    const today = new Date().toISOString().slice(0, 10)
+    let body = ''
+    shown.forEach((i, idx) => {
+      if (i.section && (idx === 0 || shown[idx - 1].section !== i.section)) body += `<tr class="sec"><td colspan="7">${esc(i.section)}</td></tr>`
+      const p = priceOf(i)
+      const priceTxt = i.set_with && p == null ? `Set with ${esc(i.set_with)}` : p == null ? '-' : `$ ${Number(p).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+      body += `<tr><td class="code">${esc(i.order_code)}</td><td>${esc(i.parts_name)}</td><td class="sm">${esc(i.cycle || '-')}</td><td class="c">${esc(i.unit || '-')}</td><td class="r b">${priceTxt}</td><td class="pic">${i.photo_url ? `<img src="${abs(i.photo_url)}"/>` : ''}</td><td class="sm">${esc(i.description)}</td></tr>`
+    })
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>[MEKICS] ${esc(model)} Spare Parts Price List - ${esc(GRADE_LABEL[g] || g)}</title>
+<style>
+@page { size: A4 landscape; margin: 12mm }
+body { font-family: Arial, 'Malgun Gothic', sans-serif; color:#1e293b; font-size: 11px }
+.head { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:3px solid #1e3a8a; padding-bottom:8px; margin-bottom:10px }
+.head img { height:34px } h1 { font-size:18px; margin:0 } .meta { text-align:right; font-size:11px; color:#475569 }
+.grade { display:inline-block; background:#1e3a8a; color:#fff; padding:3px 10px; border-radius:4px; font-weight:bold; margin-bottom:4px }
+table { width:100%; border-collapse:collapse } th { background:#1e3a8a; color:#fff; padding:6px; font-size:11px; border:1px solid #1e3a8a }
+td { border:1px solid #cbd5e1; padding:5px 6px; vertical-align:middle } tr { page-break-inside: avoid }
+tr.sec td { background:#e2e8f0; font-weight:bold; font-size:11px; letter-spacing:.3px }
+.code { font-family: Consolas, monospace; font-weight:bold; color:#1d4ed8; white-space:nowrap } .sm { font-size:10px; color:#475569 }
+.c { text-align:center; white-space:nowrap } .r { text-align:right; white-space:nowrap } .b { font-weight:bold }
+.pic { width:90px; text-align:center } .pic img { max-width:84px; max-height:64px }
+.foot { margin-top:8px; font-size:10px; color:#64748b }
+</style></head><body>
+<div class="head"><div><img src="${window.location.origin}${BASE}/report-logo.png" onerror="this.style.display='none'"/><h1>${esc(model)} Spare Parts Price List &amp; Photo</h1></div>
+<div class="meta"><div class="grade">${esc(GRADE_LABEL[g] || g)}</div><div>Issued: ${today}</div><div>MEKICS Co., Ltd.</div></div></div>
+<table><thead><tr><th>Order Code</th><th>Parts Name</th><th>Replacement Cycle</th><th>Q'ty</th><th>Unit Price (USD)</th><th>Picture</th><th>Description</th></tr></thead><tbody>${body}</tbody></table>
+<div class="foot">Prices are subject to change without notice.</div>
+<script>window.onload=function(){setTimeout(function(){window.print()},400)}</script>
+</body></html>`
+    const w = window.open('', '_blank')
+    if (!w) return alert(t('팝업이 차단되었습니다. 팝업을 허용해 주세요.'))
+    w.document.open(); w.document.write(html); w.document.close()
+  }
+
   const priceCell = (v: number | null | undefined, it: Item) => it.set_with && v == null
     ? <span className="text-xs text-slate-400">{t('세트')} ({it.set_with})</span>
     : <span className="font-black text-slate-800">{money(v)}</span>
@@ -106,6 +147,14 @@ export function PriceListTab({ isDealer, canEdit }: { isDealer: boolean; canEdit
           </div>
           <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('🔍 품번 / 품명 검색')} className="border border-slate-300 rounded-xl px-3 py-2 text-sm w-56" />
           <button onClick={exportExcel} disabled={!shown.length} className="bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white text-sm font-bold px-4 py-2 rounded-xl">{t('📄 엑셀')}</button>
+          <div className="flex items-center gap-1 border border-rose-200 bg-rose-50 rounded-xl p-1">
+            {!isDealer && (
+              <select value={pdfGrade} onChange={e => setPdfGrade(e.target.value as typeof pdfGrade)} className="bg-white border border-rose-200 rounded-lg px-2 py-1.5 text-xs font-bold">
+                {(['exclusive', 'non_exclusive', 'partner', 'branch'] as const).map(g => <option key={g} value={g}>{GRADE_LABEL[g]}</option>)}
+              </select>
+            )}
+            <button onClick={exportPdf} disabled={!shown.length} className="bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-sm font-bold px-4 py-1.5 rounded-lg">{t('📕 PDF')}</button>
+          </div>
         </div>
       </div>
 
