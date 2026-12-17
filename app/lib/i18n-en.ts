@@ -1094,4 +1094,12 @@ export const en: Record<string, string> = {
   "20,000대 이하로 조건을 좁혀 주세요.": "Please narrow the filter to 20,000 units or fewer.",
   "올해 생산 장비": "Produced this year",
   "전체 등록": "Total registered",
+  "💲 부품 가격표": "💲 Spare Parts Price List",
+  "가격표 조회 실패": "Failed to load price list",
+  "사진 변경 실패": "Failed to change photo",
+  "세트": "Set",
+  "🔍 품번 / 품명 검색": "🔍 Search part no. / name",
+  "등록된 가격표가 없습니다. 본사에 문의해 주세요.": "No price list yet. Please contact MEKICS HQ.",
+  "등록된 가격표가 없습니다.": "No price list yet.",
+  "사진 변경": "Change photo",
 }
