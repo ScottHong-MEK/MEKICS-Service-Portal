@@ -749,8 +749,10 @@ const handleLogin = async (e: React.FormEvent) => {
     setLoading(true)
     // 내 역할 / 이름 (결재 권한)
     const { data: { user } } = await supabase.auth.getUser()
+    let me0: any = null
     if (user) {
       const { data: me } = await supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle()
+      me0 = me
       setMyRole(me?.role ?? null)
       setMyLevel((me?.approval_level as any) || 'none')
       setMyPosition(me?.position || '')
@@ -763,7 +765,13 @@ const handleLogin = async (e: React.FormEvent) => {
     }
     // Supabase 1회 조회 1,000건 제한 → fetchAll 로 끝까지 가져옴
     try {
-      const eqData = await fetchAll((f, t) => supabase.from('equipments').select('*').order('manufacture_date', { ascending: false, nullsFirst: false }).order('serial_number').range(f, t))
+      // 대리점 계정은 자기 거래처로 출고된 장비만 조회 (전체를 훑지 않아 빠름)
+      const myDealerCode = me0?.role?.startsWith('dealer_') ? me0?.dealer_code : null
+      const eqData = await fetchAll((f, t) => {
+        let qb = supabase.from('equipments').select('*')
+        if (myDealerCode) qb = qb.eq('dealer_code', myDealerCode)
+        return qb.order('manufacture_date', { ascending: false, nullsFirst: false }).order('serial_number').range(f, t)
+      })
       setEquipments(eqData.map((eq: any) => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) })))
 
       await reloadDealers()

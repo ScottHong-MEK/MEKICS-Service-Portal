@@ -6,8 +6,8 @@
 
 const PAGE = 1000
 
-// 4페이지(4,000건)씩 동시에 요청해서 대량 데이터도 빨리 가져옵니다.
-const PARALLEL = 4
+// 1,000건씩 차례로 가져옵니다.
+const PARALLEL = 1   // 동시 요청은 DB 부하로 시간 초과가 나서 1개씩
 
 export async function fetchAll<T = any>(
   query: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
