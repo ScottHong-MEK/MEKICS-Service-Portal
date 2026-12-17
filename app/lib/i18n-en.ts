@@ -1079,4 +1079,11 @@ export const en: Record<string, string> = {
   "개선요청": "Improvement request",
   "📝 MR (Modification Request)": "📝 MR (Modification Request)",
   "📝 MR": "📝 MR",
+  "년": "",
+  "전체 모델": "All models",
+  "전체 출고상태": "All shipment status",
+  "출고처 있음": "Shipped (dealer known)",
+  "재고": "In stock",
+  "출고처 정보 없음": "No shipment info",
+  "초기화": "Reset",
 }
