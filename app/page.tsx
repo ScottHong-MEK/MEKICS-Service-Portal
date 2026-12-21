@@ -795,6 +795,15 @@ const handleLogin = async (e: React.FormEvent) => {
     setBgLoading(false)
   }
 
+  // 자료실 파일은 비공개 보관함 → 누를 때 잠깐(5분) 쓸 수 있는 다운로드 주소를 받아서 열기
+  const openDownloadFile = async (item: any) => {
+    const path = decodeURIComponent(String(item.file_url).split('/download-files/')[1] || '')
+    if (!path) return alert(t("파일을 찾을 수 없습니다."))
+    const { data, error } = await supabase.storage.from('download-files').createSignedUrl(path, 300, { download: item.file_name || true })
+    if (error || !data?.signedUrl) return alert(`${t("다운로드 실패")}: ${error?.message || ''}`)
+    window.location.href = data.signedUrl
+  }
+
   const handleUploadDownloadSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!uploadingDownloadFile) return alert(t("업로드할 파일을 선택해 주세요."))
@@ -2393,6 +2402,7 @@ const handleLogin = async (e: React.FormEvent) => {
                       <a 
                         href={item.file_url} 
                         download
+                        onClick={(e) => { if (String(item.file_url || '').includes('/download-files/')) { e.preventDefault(); openDownloadFile(item) } }}
                         className={`w-full py-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition shadow-sm ${item.category === 'sw' ? 'bg-amber-500 hover:bg-amber-600 text-white' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}`}
                       >
                         {item.category === 'sw' ? t("💾 펌웨어(.zip) 다운로드") : t("📄 매뉴얼(.pdf) 다운로드")}

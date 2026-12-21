@@ -25,6 +25,8 @@ export const en: Record<string, string> = {
   '처리 중...': 'Processing...',
   '불러오는 중...': 'Loading...',
   '생산·매출 데이터 불러오는 중...': 'Loading production and sales data...',
+  '파일을 찾을 수 없습니다.': 'File not found.',
+  '다운로드 실패': 'Download failed',
   '데이터가 없습니다.': 'No data.',
   '미등록': 'Not registered',
   '미지정': 'Unassigned',
