@@ -309,6 +309,10 @@ export default function Dashboard() {
       setMktLines(ml)
     } catch { /* 매출 DB 미업로드 시 무시 */ }
   }
+  // 시리얼 → 장비/매출 빠른 조회 (목록마다 2만 대를 훑지 않도록)
+  const eqBySn = useMemo(() => new Map<string, any>(equipments.map((e: any) => [e.serial_number, e])), [equipments])
+  const salesBySn = useMemo(() => { const m = new Map<string, any>(); for (const r of salesRecords) if (r.serial_number && !m.has(r.serial_number)) m.set(r.serial_number, r); return m }, [salesRecords])
+  const [bgLoading, setBgLoading] = useState(false)   // 생산·매출 데이터 뒤에서 불러오는 중
   const [salesView, setSalesView] = useState<'analysis' | 'records'>('analysis')   // 매출 분석 / 시리얼별 판매 내역
   const [loading, setLoading] = useState(true)
 
@@ -705,26 +709,26 @@ const handleLogin = async (e: React.FormEvent) => {
 
   // 🔄 서비스 관련 데이터만 다시 불러오기 (결재·수정·연계·댓글 후 — 매출/생산 데이터는 다시 받지 않아 빠름)
   const loadServiceData = async () => {
-    try {
-      const caseData = await fetchAll((f, t) => supabase.from('service_cases').select('*').order('created_at', { ascending: false }).range(f, t))
-      setAllServiceCases(caseData)
-    } catch (err: any) {
-      await alertLoadError(err.message)
-    }
-    const { data: docData } = await supabase.from('linked_docs').select('*').order('created_at', { ascending: false })
-    setLinkedDocs((docData as LinkedDoc[]) || [])
-    const { data: linkRows } = await supabase.from('service_case_links').select('doc_id')
+    // 서로 관계없는 조회는 동시에 보내기
+    const [caseRes, docRes, linkRes, relRes, cRes] = await Promise.all([
+      fetchAll((f, t) => supabase.from('service_cases').select('*').order('created_at', { ascending: false }).range(f, t)).then(d => ({ d, e: null as any }), e => ({ d: null as any, e })),
+      supabase.from('linked_docs').select('*').order('created_at', { ascending: false }),
+      supabase.from('service_case_links').select('doc_id'),
+      supabase.from('doc_relations').select('complaint_id, mr_id'),
+      supabase.from('comments').select('target_id').eq('deleted', false),
+    ])
+    if (caseRes.e) await alertLoadError(caseRes.e.message)
+    else setAllServiceCases(caseRes.d)
+    setLinkedDocs((docRes.data as LinkedDoc[]) || [])
     const counts: Record<string, number> = {}
-    for (const r of (linkRows || []) as any[]) counts[r.doc_id] = (counts[r.doc_id] || 0) + 1
+    for (const r of (linkRes.data || []) as any[]) counts[r.doc_id] = (counts[r.doc_id] || 0) + 1
     setLinkCounts(counts)
     // 고객불만 ↔ MR 연결 수 (본사 전용 — 대리점 계정은 빈 결과)
-    const { data: relRows } = await supabase.from('doc_relations').select('complaint_id, mr_id')
     const byComplaint: Record<string, number> = {}, byMr: Record<string, number> = {}
-    for (const r of (relRows || []) as any[]) { byComplaint[r.complaint_id] = (byComplaint[r.complaint_id] || 0) + 1; byMr[r.mr_id] = (byMr[r.mr_id] || 0) + 1 }
+    for (const r of (relRes.data || []) as any[]) { byComplaint[r.complaint_id] = (byComplaint[r.complaint_id] || 0) + 1; byMr[r.mr_id] = (byMr[r.mr_id] || 0) + 1 }
     setRelCounts({ byComplaint, byMr })
-    const { data: cRows } = await supabase.from('comments').select('target_id').eq('deleted', false)
     const cc: Record<string, number> = {}
-    for (const r of (cRows || []) as any[]) cc[r.target_id] = (cc[r.target_id] || 0) + 1
+    for (const r of (cRes.data || []) as any[]) cc[r.target_id] = (cc[r.target_id] || 0) + 1
     setCommentCounts(cc)
   }
 
@@ -763,33 +767,32 @@ const handleLogin = async (e: React.FormEvent) => {
       const { data: profs } = await supabase.from('profiles').select('*')
       if (profs) setProfileList(profs)
     }
+    // 1) 서비스·거래처·자료실 먼저 (가벼움) → 바로 화면 표시
+    await Promise.all([
+      loadServiceData(),
+      reloadDealers().catch((err: any) => alertLoadError(err.message)),
+      supabase.from('download_files').select('*').order('id', { ascending: false }).then(({ data }) => { if (data) setDownloadFiles(data) }),
+    ])
+    setLoading(false)
+
+    // 2) 생산이력·매출 (수만 건) → 뒤에서 이어서 불러오기
     // Supabase 1회 조회 1,000건 제한 → fetchAll 로 끝까지 가져옴
-    try {
-      // 대리점 계정은 자기 거래처로 출고된 장비만 조회 (전체를 훑지 않아 빠름)
-      const myDealerCode = me0?.role?.startsWith('dealer_') ? me0?.dealer_code : null
-      const eqData = await fetchAll((f, t) => {
+    setBgLoading(true)
+    // 대리점 계정은 자기 거래처로 출고된 장비만 조회 (전체를 훑지 않아 빠름)
+    const myDealerCode = me0?.role?.startsWith('dealer_') ? me0?.dealer_code : null
+    // 생산·매출은 차례로 (동시에 보내면 DB 시간 초과가 났던 이력 있음), 매출 분석(소량)은 같이
+    const loadEqThenSales = async () => {
+      await fetchAll((f, t) => {
         let qb = supabase.from('equipments').select('*')
         if (myDealerCode) qb = qb.eq('dealer_code', myDealerCode)
         return qb.order('manufacture_date', { ascending: false, nullsFirst: false }).order('serial_number').range(f, t)
-      })
-      setEquipments(eqData.map((eq: any) => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) })))
-
-      await reloadDealers()
-
-      const salesData = await fetchAll((f, t) => supabase.from('sales_records').select('*').order('sales_date', { ascending: false }).order('id').range(f, t))
-      setSalesRecords(salesData)
-      await reloadMktLines()
-    } catch (err: any) {
-      await alertLoadError(err.message)
+      }).then(eqData => setEquipments(eqData.map((eq: any) => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) }))),
+             (err: any) => alertLoadError(err.message))
+      await fetchAll((f, t) => supabase.from('sales_records').select('*').order('sales_date', { ascending: false }).order('id').range(f, t))
+        .then(setSalesRecords, (err: any) => alertLoadError(err.message))
     }
-
-    await loadServiceData()
-
-
-    const { data: downloadData } = await supabase.from('download_files').select('*').order('id', { ascending: false })
-    if (downloadData) setDownloadFiles(downloadData)
-
-    setLoading(false)
+    await Promise.all([loadEqThenSales(), reloadMktLines()])
+    setBgLoading(false)
   }
 
   const handleUploadDownloadSubmit = async (e: React.FormEvent) => {
@@ -1148,7 +1151,7 @@ const handleLogin = async (e: React.FormEvent) => {
   // 국내/해외: 서비스 건에 저장된 값 → 없으면 거래처(출고처) 구분으로
   const regionOf = (sc: any): '' | 'domestic' | 'overseas' => {
     if (sc?.region === 'domestic' || sc?.region === 'overseas') return sc.region
-    const code = sc?.dealer_code || equipments.find(e => e.serial_number === sc?.serial_number)?.dealer_code
+    const code = sc?.dealer_code || eqBySn.get(sc?.serial_number)?.dealer_code
     const r = code ? dealerRegions[code] : ''
     return r === 'domestic' || r === 'overseas' ? r : ''
   }
@@ -1283,7 +1286,7 @@ const handleLogin = async (e: React.FormEvent) => {
       received_date: caseDate(sc),
       quote_date: sc.quote_date || caseDate(sc),
       region: regionOf(sc),
-      dealer_code: sc.dealer_code || equipments.find(e => e.serial_number === sc.serial_number)?.dealer_code || '',
+      dealer_code: sc.dealer_code || eqBySn.get(sc.serial_number)?.dealer_code || '',
       country_code: sc.country_code || '',
       early_failure: !!sc.early_failure,
       replacement_serial: sc.replacement_serial || '',
@@ -1785,12 +1788,12 @@ const handleLogin = async (e: React.FormEvent) => {
   const overseasIssueMap: Record<string, { model: string; desc: string; cases: any[] }> = {}
 
   allServiceCases.filter(sc => caseDate(sc).startsWith(currentYear)).forEach(sc => {
-    const eq = equipments.find(e => e.serial_number === sc.serial_number)
+    const eq = eqBySn.get(sc.serial_number)
     const model = eq ? eq.model_name : getModelFromSN(sc.serial_number, sc.product_model)
     const desc = sc.symptom || sc.issue_description || '기타 고장'
     const key = `${model}|${desc.substring(0, 30)}`
 
-    const sales = salesRecords.find(s => s.serial_number === sc.serial_number)
+    const sales = salesBySn.get(sc.serial_number)
     const rg = regionOf(sc)
     const isDomestic = rg ? rg === 'domestic' : sales ? (sales.market_type === '국내') : !(/[a-zA-Z]/.test(sc.hospital_name || '') && !sc.hospital_name?.includes('병원'))
 
@@ -1857,10 +1860,10 @@ const handleLogin = async (e: React.FormEvent) => {
         '접수일': caseDate(c),
         '시리얼번호': c.serial_number, 
         '국내/해외': regionOf(c) === 'domestic' ? '국내' : regionOf(c) === 'overseas' ? '해외' : '-',
-        '대리점': (() => { const dc = c.dealer_code || equipments.find(e => e.serial_number === c.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })(),
+        '대리점': (() => { const dc = c.dealer_code || eqBySn.get(c.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })(),
         '병원명': c.hospital_name || '-', 
         '담당자': c.contact_person || '-',
-        '모델명': c.product_model || equipments.find(e=>e.serial_number===c.serial_number)?.model_name || '-',
+        '모델명': c.product_model || eqBySn.get(c.serial_number)?.model_name || '-',
         '대표증상원인': causeLabel,
         '대표처리구분': actionLabel,
         '워런티구분': c.classification || 'warranty in', 
@@ -1985,6 +1988,12 @@ const handleLogin = async (e: React.FormEvent) => {
 
   return (
     <div id="app-root" className="flex min-h-screen bg-slate-50 text-slate-900 font-sans">
+      {bgLoading && (
+        <div className="fixed bottom-4 right-4 z-50 bg-slate-800/90 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 print:hidden">
+          <span className="inline-block w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+          {t("생산·매출 데이터 불러오는 중...")}
+        </div>
+      )}
       
       {/* 1. 좌측 사이드바 (LNB) */}
       {/* 모바일: 메뉴 열렸을 때 뒤 배경 (누르면 닫힘) */}
@@ -2902,7 +2911,7 @@ const handleLogin = async (e: React.FormEvent) => {
                             <td className="p-4 font-mono font-black text-rose-600 cursor-pointer hover:underline" onClick={() => openReport(sc)} title={t("클릭하여 내용 보기 / 수정")}>{sc.case_number}{commentCounts[sc.id] ? <span className="ml-1.5 text-[11px] font-sans font-bold text-slate-500 no-underline" title={t("댓글")}>💬{commentCounts[sc.id]}</span> : null}</td>
                             <td className="p-4 font-mono font-bold text-blue-700 cursor-pointer hover:underline" onClick={() => handleSearch(undefined, sc.serial_number)}>{sc.serial_number}</td>
                             <td className="p-4">
-                              <div className="font-bold text-slate-800 truncate max-w-[220px]">{(() => { const dc = sc.dealer_code || equipments.find(e => e.serial_number === sc.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })()}</div>
+                              <div className="font-bold text-slate-800 truncate max-w-[220px]">{(() => { const dc = sc.dealer_code || eqBySn.get(sc.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })()}</div>
                               {sc.hospital_name ? <div className="text-xs text-slate-500 truncate max-w-[220px]">{sc.hospital_name}</div> : null}
                             </td>
                             <td className="p-4 font-medium text-slate-700"><span className="bg-slate-100 px-2.5 py-1 rounded text-xs border">{causeLabel}</span></td>
@@ -3623,7 +3632,7 @@ const handleLogin = async (e: React.FormEvent) => {
                       <td className="p-2 font-bold border-r border-slate-900">{editMode ? (
                         isDealer ? (myDealerInfo?.name || '-') : <DealerPicker dealers={dealers} value={ef.dealer_code || ''} onChange={code => setEf({ ...ef, dealer_code: code, country_code: (code && dealerCountries[code]) || ef.country_code })}
                           className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" />
-                      ) : (() => { const dc = reportModalCase.dealer_code || equipments.find(e => e.serial_number === reportModalCase.serial_number)?.dealer_code; return dc ? `${dealers[dc] || ''} (${dc})` : '-' })()}</td>
+                      ) : (() => { const dc = reportModalCase.dealer_code || eqBySn.get(reportModalCase.serial_number)?.dealer_code; return dc ? `${dealers[dc] || ''} (${dc})` : '-' })()}</td>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Country code", "국가코드")}</td>
                       <td className="p-2 font-mono font-bold">{editMode ? (
                         <select value={ef.country_code || ''} onChange={e => setEf({ ...ef, country_code: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300">
