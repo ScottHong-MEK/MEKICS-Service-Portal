@@ -556,90 +556,112 @@ export function ComplaintsTab({ docs, isDealer, dealers, mrCounts = {}, commentC
       .some((x: string) => x.toLowerCase().includes(q.trim().toLowerCase()))))
   const count = (s: string) => inYear.filter(d => (d.status || '접수') === s).length
 
+  const waiting = inYear.filter(d => (d.qa_approval || 'pending') === 'pending').length
+  const efApproved = efs.filter(d => d.qa_approval === 'approved')
+  const efReplaced = efApproved.filter(d => d.replacement_serial).length
+  const openCount = inYear.filter(d => !['조치완료', '종결'].includes(d.status || '접수')).length
+  const yearLabel = year === 'all' ? t('전체 기간') : year
+  const filtered = status !== 'all' || cat !== 'all' || appr !== 'all' || dealer !== 'all' || !!q.trim()
+  const reset = () => { setStatus('all'); setCat('all'); setAppr('all'); setDealer('all'); setQ('') }
+  const kpi = (dot: string, label: string, value: React.ReactNode, sub: string, on: boolean, onClick: () => void) => (
+    <button onClick={onClick} className={`text-left bg-white p-5 rounded-2xl border shadow-sm hover:border-blue-300 hover:shadow transition min-w-0 ${on ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200'}`}>
+      <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className={`w-2 h-2 rounded-full ${dot}`}></span>{label}</p>
+      <p className="text-3xl font-black text-slate-800 mt-2">{value}<span className="text-sm font-bold text-slate-400 ml-1">{t('건')}</span></p>
+      <p className="text-xs text-slate-500 mt-1 truncate">{sub}</p>
+    </button>
+  )
+  const sel = 'border border-slate-200 rounded-lg px-2.5 py-2 text-sm text-slate-700 bg-white focus:border-blue-500 outline-none'
+
   return (
-    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
-      <div className="flex items-center gap-3 flex-wrap">
-        <h3 className="text-xl font-black text-slate-800">{t('📣 고객불만')}</h3>
-        <span className="text-sm bg-slate-100 px-3 py-1 rounded-lg font-bold">{t('총')} {list.length}{t('건')}</span>
-        <div className="ml-auto flex gap-2 flex-wrap">
-          <select value={year} onChange={e => setYear(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold">
+    <div className="space-y-6">
+      {!isDealer && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {kpi('bg-blue-600', `${t('고객불만 접수')} (${yearLabel})`, inYear.length, `${t('진행 중')} ${openCount}${t('건')}`, false, reset)}
+          {kpi('bg-amber-500', t('QA 승인 대기'), waiting, t('누르면 대기 건만 표시'), appr === 'pending', () => setAppr(appr === 'pending' ? 'all' : 'pending'))}
+          {kpi('bg-rose-500', `${t('초도불량')} (${yearLabel})`, efs.length, byModel.length ? byModel.map(([m, n]) => `${m} ${n}`).join(' · ') : t('접수된 건 없음'), cat === EARLY_FAILURE, () => setCat(cat === EARLY_FAILURE ? 'all' : EARLY_FAILURE))}
+          {kpi('bg-emerald-500', t('초도불량 장비 교체 완료'), efReplaced, `${t('교체 승인')} ${efApproved.length}${t('건 중')}`, cat === EARLY_FAILURE && appr === 'approved', () => { const on = cat === EARLY_FAILURE && appr === 'approved'; setCat(on ? 'all' : EARLY_FAILURE); setAppr(on ? 'all' : 'approved') })}
+        </div>
+      )}
+
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        {/* 상태 탭 + 접수 버튼 */}
+        <div className="flex items-center gap-4 px-5 border-b border-slate-200">
+          <div className="flex gap-1 overflow-x-auto">
+            {['all', ...COMPLAINT_STATUSES].map(s => {
+              const n = s === 'all' ? inYear.length : count(s)
+              return (
+                <button key={s} onClick={() => setStatus(s)} className={`px-3 py-4 text-sm font-bold whitespace-nowrap border-b-2 transition ${status === s ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+                  {s === 'all' ? t('전체') : t(s)} <span className={n ? '' : 'text-slate-300'}>{n}</span>
+                </button>
+              )
+            })}
+          </div>
+          <button onClick={onCreate} className="ml-auto shrink-0 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-lg transition">{t('+ 고객불만 접수')}</button>
+        </div>
+
+        {/* 조회 조건 */}
+        <div className="flex items-center gap-2 flex-wrap px-5 py-3 bg-slate-50/60 border-b border-slate-100">
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('번호, 제목, 모델, 시리얼 검색')} className={`${sel} w-72 placeholder:text-slate-400`} />
+          <select value={year} onChange={e => setYear(e.target.value)} className={sel}>
             {years.map(y => <option key={y} value={y}>{y}</option>)}
             <option value="all">{t('연도: 전체')}</option>
           </select>
-          <select value={cat} onChange={e => setCat(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold">
+          <select value={cat} onChange={e => setCat(e.target.value)} className={sel}>
             <option value="all">{t('유형: 전체')}</option>
             {COMPLAINT_CATEGORIES.map(c => <option key={c} value={c}>{t(c)}</option>)}
           </select>
-          <select value={status} onChange={e => setStatus(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold">
-            <option value="all">{t('상태: 전체')}</option>
-            <option value="open">{t('진행 중 (조치완료·종결 제외)')}</option>
-            {COMPLAINT_STATUSES.map(s => <option key={s} value={s}>{t(s)} ({count(s)})</option>)}
-          </select>
           {!isDealer && (
-            <select value={dealer} onChange={e => setDealer(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold max-w-[200px]">
+            <select value={dealer} onChange={e => setDealer(e.target.value)} className={`${sel} max-w-[220px]`}>
               <option value="all">{t('대리점: 전체')}</option>
               {dealerList.map(c => <option key={c} value={c}>{dealers[c] || c}</option>)}
             </select>
           )}
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('번호, 제목, 모델, 시리얼 검색')} className="border rounded-lg px-3 py-2 text-sm w-56" />
-          <button onClick={onCreate} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-lg">{t('+ 고객불만 접수')}</button>
+          {filtered && <button onClick={reset} className="text-xs font-bold text-slate-500 hover:text-blue-700 px-2">{t('조건 초기화')}</button>}
         </div>
-      </div>
-      {!isDealer && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-          <button onClick={() => setCat(cat === EARLY_FAILURE ? 'all' : EARLY_FAILURE)} className={`border-2 rounded-xl p-3 text-left border-rose-200 bg-rose-50/50 ${cat === EARLY_FAILURE ? 'ring-2 ring-rose-400' : ''}`}>
-            <p className="text-xs font-bold text-rose-700">{t('초도불량')} ({year === 'all' ? t('전체 기간') : year})</p>
-            <p className="text-2xl font-black text-rose-700">{efs.length}<span className="text-sm">{t('건')}</span></p>
-            <p className="text-[11px] text-slate-500 truncate">{byModel.length ? byModel.map(([m, n]) => `${m} ${n}`).join(' · ') : '-'}</p>
-          </button>
-          <button onClick={() => setAppr(appr === 'pending' ? 'all' : 'pending')} className={`border-2 rounded-xl p-3 text-left border-amber-200 bg-amber-50/50 ${appr === 'pending' ? 'ring-2 ring-amber-400' : ''}`}>
-            <p className="text-xs font-bold text-amber-700">{t('QA 승인 대기')}</p>
-            <p className="text-2xl font-black text-amber-700">{inYear.filter(d => (d.qa_approval || 'pending') === 'pending').length}<span className="text-sm">{t('건')}</span></p>
-            <p className="text-[11px] text-slate-500">{t('누르면 대기 건만 표시')}</p>
-          </button>
-          <div className="border-2 rounded-xl p-3 border-slate-200 bg-slate-50/50">
-            <p className="text-xs font-bold text-slate-600">{t('장비 교체 진행 (초도불량)')}</p>
-            <p className="text-2xl font-black text-slate-700">{efs.filter(d => d.replacement_serial).length}<span className="text-sm"> / {efs.filter(d => d.qa_approval === 'approved').length}{t('건')}</span></p>
-            <p className="text-[11px] text-slate-500">{t('교체 S/N 입력 / 교체 승인')}</p>
-          </div>
-        </div>
-      )}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-        {COMPLAINT_STATUSES.map(s => (
-          <button key={s} onClick={() => setStatus(status === s ? 'all' : s)} className={`border rounded-xl p-3 text-left ${status === s ? 'ring-2 ring-blue-400' : ''} ${STATUS_CLS[s]}`}>
-            <p className="text-xs font-bold">{t(s)}</p><p className="text-2xl font-black">{count(s)}</p>
-          </button>
-        ))}
-      </div>
-      <div className="overflow-x-auto border border-slate-200 rounded-xl">
-        <table className="w-full text-left text-sm whitespace-nowrap">
-          <thead className="bg-slate-100 text-slate-700">
-            <tr>
-              <th className="p-3">{t('번호')}</th><th className="p-3">{t('상태')}</th>{!isDealer && <th className="p-3">{t('QA 승인')}</th>}{!isDealer && <th className="p-3">{t('대리점')}</th>}
-              <th className="p-3">{t('유형')}</th><th className="p-3">{t('모델')}</th><th className="p-3">{t('시리얼 번호')}</th><th className="p-3">{t('교체 장비 S/N')}</th><th className="p-3">{t('제목')}</th><th className="p-3">{t('접수일')}</th>
-              <th className="p-3">{t('본사 처리')}</th>{!isDealer && <th className="p-3">MR</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {list.length === 0 && <tr><td colSpan={isDealer ? 9 : 12} className="p-6 text-center text-slate-400">{t('등록된 고객불만이 없습니다.')}</td></tr>}
-            {list.map((d: any) => (
-              <tr key={d.id} onClick={() => onOpen(d)} className="border-t border-slate-100 hover:bg-blue-50 cursor-pointer">
-                <td className="p-3 font-mono font-bold text-blue-700">{d.doc_no}</td>
-                <td className="p-3"><ComplaintStatusBadge status={d.status} /></td>
-                {!isDealer && <td className="p-3"><ApprovalBadge value={d.qa_approval} /></td>}
-                {!isDealer && <td className="p-3 max-w-[180px] truncate">{dealers[d.dealer_code] || d.dealer_code || '-'}</td>}
-                <td className="p-3">{isEf(d) ? <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-600 text-white">{t('초도불량')}</span> : d.form?.category ? t(d.form.category) : '-'}</td>
-                <td className="p-3">{d.form?.model || '-'}</td>
-                <td className="p-3 font-mono max-w-[180px] truncate">{d.form?.serial_number || '-'}</td>
-                <td className="p-3 font-mono">{d.replacement_serial || '-'}</td>
-                <td className="p-3 max-w-md truncate">{d.title}{!isDealer && commentCounts[d.id] ? <span className="ml-2 text-[11px] font-bold text-slate-500">💬{commentCounts[d.id]}</span> : null}</td>
-                <td className="p-3 font-mono text-slate-600">{d.doc_date || '-'}</td>
-                <td className="p-3">{d.hq_response ? <span className="text-emerald-700 font-bold">{t('답변 있음')}</span> : <span className="text-slate-300">-</span>}</td>
-                {!isDealer && <td className="p-3 font-bold">{mrCounts[d.id] ? `${mrCounts[d.id]}${t('건')}` : '-'}</td>}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-slate-500">
+              <tr className="border-b border-slate-100 whitespace-nowrap">
+                <th className="px-5 py-3 font-bold">{t('번호')}</th>
+                <th className="px-3 py-3 font-bold">{t('내용')}</th>
+                <th className="px-3 py-3 font-bold">{t('제품')}</th>
+                {!isDealer && <th className="px-3 py-3 font-bold">{t('대리점')}</th>}
+                <th className="px-3 py-3 font-bold">{t('상태')}</th>
+                {!isDealer && <th className="px-3 py-3 font-bold">{t('QA 승인')}</th>}
+                <th className="px-5 py-3 font-bold">{t('본사 처리')}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {list.length === 0 && <tr><td colSpan={isDealer ? 5 : 7} className="p-10 text-center text-slate-400">{filtered ? t('조건에 맞는 고객불만이 없습니다.') : t('등록된 고객불만이 없습니다.')}</td></tr>}
+              {list.map((d: any) => (
+                <tr key={d.id} onClick={() => onOpen(d)} className="border-b border-slate-100 last:border-0 hover:bg-blue-50/50 cursor-pointer align-top">
+                  <td className="px-5 py-3.5 whitespace-nowrap">
+                    <p className="font-mono font-bold text-blue-700">{d.doc_no}</p>
+                    <p className="text-xs text-slate-400 mt-0.5 font-mono">{d.doc_date || ''}</p>
+                  </td>
+                  <td className="px-3 py-3.5 min-w-[240px]">
+                    <p className="font-bold text-slate-800 line-clamp-1">{d.title}</p>
+                    <p className="text-xs mt-0.5 flex items-center gap-2 text-slate-500">
+                      <span className={isEf(d) ? 'text-rose-600 font-bold' : ''}>{d.form?.category ? t(d.form.category) : ''}</span>
+                      {!isDealer && mrCounts[d.id] ? <span className="text-violet-700 font-bold">MR {mrCounts[d.id]}</span> : null}
+                      {!isDealer && commentCounts[d.id] ? <span>💬 {commentCounts[d.id]}</span> : null}
+                    </p>
+                  </td>
+                  <td className="px-3 py-3.5 whitespace-nowrap">
+                    <p className="text-slate-800">{d.form?.model || '-'}</p>
+                    {d.form?.serial_number && <p className="text-xs text-slate-500 font-mono mt-0.5 max-w-[240px] truncate" title={d.form.serial_number}>{d.form.serial_number}</p>}
+                    {d.replacement_serial && <p className="text-xs text-emerald-700 font-mono font-bold mt-0.5">→ {d.replacement_serial}</p>}
+                  </td>
+                  {!isDealer && <td className="px-3 py-3.5 max-w-[220px]"><p className="truncate text-slate-700">{dealers[d.dealer_code] || d.dealer_code || '-'}</p></td>}
+                  <td className="px-3 py-3.5"><ComplaintStatusBadge status={d.status} /></td>
+                  {!isDealer && <td className="px-3 py-3.5"><ApprovalBadge value={d.qa_approval} /></td>}
+                  <td className="px-5 py-3.5 whitespace-nowrap text-xs">{d.hq_response ? <span className="text-emerald-700 font-bold">{t('답변 있음')}</span> : <span className="text-slate-400">{t('답변 전')}</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   )
