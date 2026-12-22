@@ -924,6 +924,8 @@ export const en: Record<string, string> = {
   "데이터": "Rows",
   "승인 대기": "Awaiting approval",
   "생산 데이터 불러오는 중...": "Loading production data...",
+  "확인 중...": "Checking...",
+  "관리자만 사용할 수 있는 화면입니다.": "This page is for administrators only.",
   // ── 2026-12-22 고객불만 QA 승인 / 초도불량 유형 ──
   "고객불만 접수": "Complaints",
   "진행 중": "Open:",
