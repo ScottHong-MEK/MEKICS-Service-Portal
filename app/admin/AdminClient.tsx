@@ -198,7 +198,7 @@ export default function AdminClient() {
         <section className="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xl">
           <div>
             <h2 className="text-lg font-bold text-white">{t("📧 알림 메일")}</h2>
-            <p className="text-xs text-slate-400 mt-1">{t("고객불만 연계 건·초도불량 건이 등록되면 지정한 사람에게 메일이 갑니다. 버튼을 누르면 테스트 메일 1통을 보냅니다.")}</p>
+            <p className="text-xs text-slate-400 mt-1">{t("고객불만(초도불량 포함)·의료사고 건이 등록되면 지정한 사람에게 메일이 갑니다. 버튼을 누르면 테스트 메일 1통을 보냅니다.")}</p>
           </div>
           <button type="button" disabled={mailBusy} onClick={sendTestMail}
             className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap">

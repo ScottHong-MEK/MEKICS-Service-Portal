@@ -19,6 +19,10 @@ export type LinkedDoc = {
   doc_date: string | null; status: string | null; summary: string | null; files: DocFile[]
   created_at: string; created_by: string | null; updated_at?: string
   form?: any                     // MR 웹 양식 내용
+  // 고객불만 QA 승인 / 초도불량 교체 장비 (값은 DB 트리거가 승인자만 바꿀 수 있게 보호)
+  replacement_serial?: string | null
+  qa_approval?: 'none' | 'pending' | 'approved' | 'rejected'
+  qa_approval_name?: string | null; qa_approval_at?: string | null; qa_approval_comment?: string | null
 }
 
 const BUCKET = 'linked-docs'

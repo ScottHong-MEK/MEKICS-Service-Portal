@@ -68,16 +68,7 @@ const reportLabel = (k: string | null | undefined, lang: string) => { const o = 
 const QM_NOTICE_KO = '의료사고 보고 / 고객불만에 해당하는 경우 경영대리인(품질책임자)에게 보고한다.'
 const QM_NOTICE_EN = 'In case of a medical accident report / customer complaint, report it to the management representative (quality manager).'
 
-// 🆕 초도불량: 출고 후 3개월(90일) 이내 여부 / QA 판정 라벨
-const EF_DAYS = 90
-const withinEfWindow = (shipDate?: string | null, at?: string | null) => {
-  if (!shipDate) return false
-  const d = (new Date(at || Date.now()).getTime() - new Date(shipDate).getTime()) / 86400000
-  return d >= 0 && d <= EF_DAYS
-}
-const EF_STATUS_KO: Record<string, string> = { pending: 'QA 판정 대기', approved: '초도불량 인정', rejected: '초도불량 불인정' }
-const EF_STATUS_EN: Record<string, string> = { pending: 'Awaiting QA decision', approved: 'Accepted as early failure', rejected: 'Not accepted' }
-// 📧 고객불만·초도불량 알림 메일 (서버 함수가 필요한 경우에만 1회 발송)
+// 📧 의료사고·고객불만 알림 메일 (서버 함수가 필요한 경우에만 1회 발송)
 const notifyCase = (caseId?: string | null) => {
   if (!caseId) return
   supabase.functions.invoke('notify-case', { body: { case_id: caseId } }).catch(() => { /* 알림 실패는 저장에 영향 없음 */ })
@@ -372,7 +363,7 @@ export default function Dashboard() {
     hospital_name: '', contact_person: '', contact_phone: '', email: '',
     symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
     cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas', dealer_code: '',
-    country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '',
+    country_code: '', mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '',
     // 현장에서 바로 처리한 경우: 처리 결과까지 함께 등록
     withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true,
   })
@@ -869,7 +860,6 @@ const handleLogin = async (e: React.FormEvent) => {
       ...prev, hospital_name: copiedFrom ? (hospital || prev.hospital_name) : hospital, classification: isWarrantyIn ? 'warranty in' : 'warranty out',
       dealer_code: eq?.dealer_code || (copiedFrom ? prev.dealer_code : ''),
       country_code: (eq?.dealer_code && dealerCountries[eq.dealer_code]) || prev.country_code,
-      early_failure: withinEfWindow(eq?.shipment_date),
       region: dealerRegion === 'domestic' || dealerRegion === 'overseas' ? dealerRegion : prev.region
     }))
   }
@@ -934,7 +924,6 @@ const handleLogin = async (e: React.FormEvent) => {
       remark: serviceForm.remark,
       region: serviceForm.region || null,
       country_code: serviceForm.country_code || (isDealer ? toAlpha3(myDealerInfo?.country) : '') || null,
-      early_failure: serviceForm.early_failure,
       mek_category: isDealer ? null : serviceForm.mek_category,
       mek_doc_no: isDealer ? null : (serviceForm.mek_doc_no.trim() || null),
       customer_request: serviceForm.customer_request.trim() || null,
@@ -977,7 +966,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setServiceForm({
         hospital_name: '', contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
-        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
+        cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
       })
       loadServiceData()
     } else {
@@ -995,7 +984,7 @@ const handleLogin = async (e: React.FormEvent) => {
       symptom: c.symptom || '', problem_description: c.problem_description || '', priority: c.priority || 'Medium', classification: c.classification || 'warranty in',
       cause_code: c.cause_code || 'X', action_code: c.action_code || 'PC00', remark: c.remark || '',
       region: c.region === 'domestic' || c.region === 'overseas' ? c.region : '', dealer_code: c.dealer_code || '',
-      country_code: c.country_code || '', early_failure: false, mek_category: c.mek_category || 'service', mek_doc_no: c.mek_doc_no || '',
+      country_code: c.country_code || '', mek_category: c.mek_category || 'service', mek_doc_no: c.mek_doc_no || '',
       customer_request: '', medical_opinion: c.medical_opinion || '', received_date: '', quote_date: '',
       // 원본이 처리완료면 처리 결과도 복사 (처리일·검수자·교체부품 LOT는 건마다 새로)
       withResult: closed, cause_analysis: closed ? (c.cause_analysis || '') : '', repair_info: closed ? (c.repair_info || '') : '',
@@ -1053,8 +1042,6 @@ const handleLogin = async (e: React.FormEvent) => {
       region: ef.region || null,
       dealer_code: ef.dealer_code || null,
       country_code: ef.country_code || null,
-      early_failure: !!ef.early_failure,
-      replacement_serial: String(ef.replacement_serial || '').trim().toUpperCase() || null,
       customer_request: String(ef.customer_request || '').trim() || null,
       medical_opinion: String(ef.medical_opinion || '').trim() || null,
       ...(isDealer ? {} : { mek_category: ef.mek_category || null, mek_doc_no: String(ef.mek_doc_no || '').trim() || null }),
@@ -1288,8 +1275,6 @@ const handleLogin = async (e: React.FormEvent) => {
       region: regionOf(sc),
       dealer_code: sc.dealer_code || eqBySn.get(sc.serial_number)?.dealer_code || '',
       country_code: sc.country_code || '',
-      early_failure: !!sc.early_failure,
-      replacement_serial: sc.replacement_serial || '',
       customer_request: sc.customer_request || '', medical_opinion: sc.medical_opinion || '',
       mek_category: catOf(sc), mek_doc_no: sc.mek_doc_no || '',
     }
@@ -1352,24 +1337,6 @@ const handleLogin = async (e: React.FormEvent) => {
       .eq('id', reportModalCase.id).select().maybeSingle()
     setQaSaving(false)
     if (error) return alert(`${t("저장 실패")}: ${error.message}`)
-    loadServiceData()
-    if (saved) openReport(saved)
-  }
-
-  // 🆕 초도불량 QA 판정: 인정 / 불인정 / 판정 취소
-  const handleEfDecision = async (decision: 'approved' | 'rejected' | 'pending') => {
-    if (!reportModalCase || !isQaApprover) return
-    if (isDirty) return alert(t("저장되지 않은 변경 내용이 있습니다. 먼저 저장한 뒤 결재해 주세요."))
-    let comment = ''
-    if (decision !== 'pending') {
-      comment = (prompt(decision === 'approved' ? t("초도불량으로 인정합니다. 판정 의견을 입력해 주세요. (선택)") : t("초도불량으로 인정하지 않습니다. 사유를 입력해 주세요.")) ?? '').trim()
-      if (decision === 'rejected' && !comment) return
-    } else if (!confirm(t("초도불량 판정을 취소하고 판정 대기로 되돌리시겠습니까?"))) return
-    setQaSaving(true)
-    const { data: saved, error } = await supabase.from('service_cases')
-      .update({ ef_status: decision, ef_comment: comment || null }).eq('id', reportModalCase.id).select().maybeSingle()
-    setQaSaving(false)
-    if (error) return alert(`${t("결재 처리 실패")}: ${error.message}`)
     loadServiceData()
     if (saved) openReport(saved)
   }
@@ -1879,8 +1846,6 @@ const handleLogin = async (e: React.FormEvent) => {
         '부작용 보고 대상': reportLabel(c.reportable, 'ko'),
         '판단 근거': c.risk_basis || '',
         '국가코드': c.country_code || '',
-        '초도불량': c.early_failure ? (EF_STATUS_KO[c.ef_status] || 'Y') : '',
-        '교체 제품 S/N': c.replacement_serial || '',
         '수리결과': c.repair_info || c.resolution_note || '', 
         '검수자': c.inspector || '', 
         '처리일': c.processing_date || '',
@@ -2837,7 +2802,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <span className="text-sm bg-rose-50 text-rose-700 px-4 py-1.5 rounded-lg font-bold border border-rose-100">{t("총")}{' '}{allServiceCases.length}{t("건")}</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <button onClick={() => { if (copiedFrom) { setCopiedFrom(null); setNewLinkIds([]); setServiceForm({         hospital_name: '', contact_person: '', contact_phone: '', email: '',         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', early_failure: false, mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true       }) } setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
+                    <button onClick={() => { if (copiedFrom) { setCopiedFrom(null); setNewLinkIds([]); setServiceForm({         hospital_name: '', contact_person: '', contact_phone: '', email: '',         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true       }) } setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
                       
                       {t("🛠️ 신규 서비스 접수")}
                     </button>
@@ -2924,7 +2889,6 @@ const handleLogin = async (e: React.FormEvent) => {
                               <span className={`px-2.5 py-1 rounded text-xs font-bold border ${sc.link_complaint ? 'bg-rose-50 text-rose-700 border-rose-200' : sc.link_mr ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-slate-50 text-slate-500 border-slate-200'}`} title={[sc.complaint_ref, sc.mr_ref].filter(Boolean).join(' / ')}>{t(linkLabel(sc))}</span>
                               {catOf(sc) === 'vigilance' && <span className="ml-1 px-2 py-1 rounded text-xs font-bold border bg-red-600 text-white border-red-600">{t("의료사고")}</span>}
                               {sc.mek_category === 'feedback' && <span className="ml-1 px-2 py-1 rounded text-xs font-bold border bg-sky-50 text-sky-700 border-sky-200">Feedback</span>}
-                              {sc.early_failure && <span className={`ml-1 px-2 py-1 rounded text-xs font-bold border ${sc.ef_status === 'approved' ? 'bg-amber-600 text-white border-amber-600' : sc.ef_status === 'rejected' ? 'bg-slate-50 text-slate-400 border-slate-200 line-through' : 'bg-amber-50 text-amber-700 border-amber-300'}`} title={t(EF_STATUS_KO[sc.ef_status] || '')}>{t("초도불량")}</span>}
                             </td>
                             <td className="p-4">
                               <span className={`px-2.5 py-1 rounded text-xs font-bold border ${QA_STATUS[sc.qa_status || 'none'].cls}`}>{t(QA_STATUS[sc.qa_status || 'none'].label)}</span>
@@ -3282,7 +3246,7 @@ const handleLogin = async (e: React.FormEvent) => {
                 </div>
               </div>
 
-              {/* 🆕 국가코드 + 초도불량 */}
+              {/* 🆕 국가코드 */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">{t("국가코드")} <span className="text-rose-500">*</span> <span className="text-[11px] font-normal text-slate-400">{t("대리점 정보로 자동 선택되며, 바꿀 수 있습니다.")}</span></label>
@@ -3291,18 +3255,6 @@ const handleLogin = async (e: React.FormEvent) => {
                     <option value="">-</option>
                     {ALPHA3_OPTIONS.map(c => <option key={c.a3} value={c.a3}>{c.a3} · {lang === 'ko' ? c.ko : c.en}</option>)}
                   </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t("초도불량")} <span className="text-[11px] font-normal text-slate-400">{t("출고 후 3개월 이내")}</span></label>
-                  <label className={`flex items-center gap-2 border-2 rounded-xl px-4 py-2.5 font-bold cursor-pointer ${serviceForm.early_failure ? 'border-amber-500 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-600'}`}>
-                    <input type="checkbox" checked={serviceForm.early_failure} onChange={e => setServiceForm({ ...serviceForm, early_failure: e.target.checked })} />
-                    {t("초도불량으로 접수 (QA 판정 요청)")}
-                  </label>
-                  {autoFetchedInfo.shipment_date && (
-                    <p className={`text-[11px] mt-1 ${withinEfWindow(autoFetchedInfo.shipment_date) ? 'text-amber-700 font-bold' : 'text-slate-400'}`}>
-                      {t("출고일")} {autoFetchedInfo.shipment_date} · {withinEfWindow(autoFetchedInfo.shipment_date) ? t("3개월 이내 — 자동 체크됨") : t("3개월 경과")}
-                    </p>
-                  )}
                 </div>
               </div>
 
@@ -3641,39 +3593,6 @@ const handleLogin = async (e: React.FormEvent) => {
                         </select>
                       ) : (reportModalCase.country_code || '-')}</td>
                     </tr>
-                    {(editMode || reportModalCase.early_failure) && (
-                    <tr className="border-b border-slate-900">
-                      <td className="bg-amber-50 font-bold p-2 border-r border-slate-900">{R("Early failure", "초도불량")}</td>
-                      <td className="p-2 border-r border-slate-900">
-                        {editMode && !isDealer ? (
-                          <label className="flex items-center gap-1.5 font-bold cursor-pointer">
-                            <input type="checkbox" checked={!!ef.early_failure} onChange={e => setEf({ ...ef, early_failure: e.target.checked })} />
-                            {R("Within 3 months of shipment", "출고 후 3개월 이내 (QA 판정 요청)")}
-                          </label>
-                        ) : reportModalCase.early_failure ? (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={`px-2 py-0.5 rounded font-bold text-[11px] print:border print:border-slate-900 ${reportModalCase.ef_status === 'approved' ? 'bg-amber-600 text-white' : reportModalCase.ef_status === 'rejected' ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-800'}`}>
-                              {lang === 'ko' ? EF_STATUS_KO[reportModalCase.ef_status] || '-' : EF_STATUS_EN[reportModalCase.ef_status] || '-'}
-                            </span>
-                            {reportModalCase.ef_decided_at && <span className="text-[10px] text-slate-500">{whoName(reportModalCase.ef_decided_by)} · {String(reportModalCase.ef_decided_at).slice(0, 10)}</span>}
-                            {reportModalCase.ef_comment && <span className="text-[11px] text-slate-600 w-full">{reportModalCase.ef_comment}</span>}
-                            {isQaApprover && !editMode && (
-                              <span className="flex gap-1 print:hidden w-full mt-1">
-                                {reportModalCase.ef_status !== 'approved' && <button type="button" disabled={qaSaving} onClick={() => handleEfDecision('approved')} className="px-2 py-1 rounded bg-amber-600 text-white text-[11px] font-bold hover:bg-amber-700 disabled:opacity-50">{t("초도불량 인정")}</button>}
-                                {reportModalCase.ef_status !== 'rejected' && <button type="button" disabled={qaSaving} onClick={() => handleEfDecision('rejected')} className="px-2 py-1 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-bold hover:bg-slate-50 disabled:opacity-50">{t("불인정")}</button>}
-                                {reportModalCase.ef_status !== 'pending' && <button type="button" disabled={qaSaving} onClick={() => handleEfDecision('pending')} className="px-2 py-1 rounded bg-white border border-slate-300 text-slate-500 text-[11px] font-bold hover:bg-slate-50 disabled:opacity-50">{t("판정 취소")}</button>}
-                              </span>
-                            )}
-                          </div>
-                        ) : '-'}
-                      </td>
-                      <td className="bg-amber-50 font-bold p-2 border-r border-slate-900">{R("Replacement S/N", "교체 제품 S/N")}</td>
-                      <td className="p-2 font-mono font-bold">{editMode && !isDealer ? (
-                        <input type="text" value={ef.replacement_serial || ''} onChange={e => setEf({ ...ef, replacement_serial: e.target.value })} placeholder={R("S/N of the replacement unit", "교체 출고된 제품 시리얼")}
-                          className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-blue-300" />
-                      ) : (reportModalCase.replacement_serial || '-')}</td>
-                    </tr>
-                    )}
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Name of Hospital", "병원명")}</td>
                       <td className="p-2 font-bold border-r border-slate-900">{editMode ? <input type="text" value={ef.hospital_name} onChange={e => setEf({ ...ef, hospital_name: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.hospital_name || '-')}</td>
@@ -4020,7 +3939,7 @@ const handleLogin = async (e: React.FormEvent) => {
           extra={docViewer.doc_type === 'mr' ? <RelatedComplaints mrId={docViewer.id} complaints={complaintDocs} dealers={dealers} onOpen={c => { setDocViewer(null); setComplaintViewer(c) }} /> : null} />
       )}
       {complaintViewer && (
-        <ComplaintViewerModal doc={complaintViewer} isDealer={isDealer} dealers={dealers} myName={myName} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'}
+        <ComplaintViewerModal doc={complaintViewer} isDealer={isDealer} dealers={dealers} myName={myName} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} isQaApprover={myRole === 'hq_qa' || myRole === 'hq_admin'}
           mrDocs={mrDocs} onClose={() => setComplaintViewer(null)}
           onEdit={() => { setComplaintEditor({ initial: complaintViewer }); setComplaintViewer(null) }}
           onChanged={d => { if (d) setComplaintViewer(d); loadServiceData() }}

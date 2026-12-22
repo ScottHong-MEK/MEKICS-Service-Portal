@@ -4,6 +4,8 @@
 //  - 대리점 계정 : 자기 대리점 고객불만만 조회 / 등록 (접수 상태일 때만 수정), 본사 처리 내용 확인
 //  - 본사 계정   : 전체 조회, 대리점 대신 등록, 상태 / 처리 내용(대리점 공개) 입력,
 //                  내부 검토 의견은 댓글(본사 전용), MR 연결 · MR 작성
+//  - 초도불량은 고객불만의 한 유형: 시리얼 번호 필수, 교체 장비 S/N 기록
+//  - 모든 고객불만은 품질보증그룹이 승인 / 반려 (권한은 DB 트리거에서도 확인)
 //  - 번호는 DB 가 CC-YYMM-### 로 자동 부여
 
 import { useEffect, useMemo, useState } from 'react'
@@ -16,7 +18,9 @@ import { isTempMrNo } from './MrForm'
 import type { DocFile, LinkedDoc } from './LinkedDocs'
 
 const BUCKET = 'linked-docs'
-export const COMPLAINT_CATEGORIES = ['성능', '기능', '불편사항', '개선요청', '기타']
+export const EARLY_FAILURE = '초도불량'
+const EF_DAYS = 90   // 출고 후 90일 이내
+export const COMPLAINT_CATEGORIES = [EARLY_FAILURE, '성능', '기능', '불편사항', '개선요청', '기타']
 export const COMPLAINT_STATUSES = ['접수', '검토중', 'MR 진행', '조치완료', '종결']
 const STATUS_CLS: Record<string, string> = {
   '접수': 'bg-amber-50 text-amber-700 border-amber-200',
@@ -33,6 +37,18 @@ export function ComplaintStatusBadge({ status }: { status?: string | null }) {
   const s = status || '접수'
   return <span className={`px-2 py-0.5 rounded text-[11px] font-bold border whitespace-nowrap ${STATUS_CLS[s] || STATUS_CLS['종결']}`}>{t(s)}</span>
 }
+
+const APPROVAL: Record<string, { label: string; cls: string }> = {
+  pending: { label: 'QA 승인 대기', cls: 'bg-amber-50 text-amber-700 border-amber-300' },
+  approved: { label: 'QA 승인', cls: 'bg-emerald-600 text-white border-emerald-600' },
+  rejected: { label: 'QA 반려', cls: 'bg-rose-50 text-rose-700 border-rose-300' },
+}
+export function ApprovalBadge({ value }: { value?: string | null }) {
+  const { t } = useLang()
+  const a = APPROVAL[value || 'pending'] || APPROVAL.pending
+  return <span className={`px-2 py-0.5 rounded text-[11px] font-bold border whitespace-nowrap ${a.cls}`}>{t(a.label)}</span>
+}
+const isEf = (d: any) => d?.form?.category === EARLY_FAILURE
 
 const uploadFiles = async (docId: string, files: File[]): Promise<DocFile[]> => {
   const out: DocFile[] = []
@@ -68,6 +84,21 @@ export function ComplaintEditorModal({ initial, isDealer, dealers, dealerCountri
   const [removed, setRemoved] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [dealerQ, setDealerQ] = useState('')
+  const ef = form.category === EARLY_FAILURE
+  const [replacement, setReplacement] = useState(initial?.replacement_serial || '')
+  // 초도불량: 시리얼의 출고일로 90일 이내인지 안내
+  const [ship, setShip] = useState<{ sn: string; found: boolean; date: string | null } | null>(null)
+  const sn = form.serial_number.trim().toUpperCase()
+  useEffect(() => {
+    if (!ef || sn.length < 8 || sn.includes(',')) { setShip(null); return }
+    let alive = true
+    const timer = setTimeout(async () => {
+      const { data } = await supabase.from('equipments').select('shipment_date').eq('serial_number', sn).maybeSingle()
+      if (alive) setShip({ sn, found: !!data, date: (data as any)?.shipment_date || null })
+    }, 400)
+    return () => { alive = false; clearTimeout(timer) }
+  }, [ef, sn])
+  const shipDays = ship?.date ? Math.floor((new Date(form.doc_date || today()).getTime() - new Date(ship.date).getTime()) / 86400000) : null
   const dealerOptions = useMemo(() => {
     const k = dealerQ.trim().toLowerCase()
     return Object.entries(dealers).filter(([c, n]) => !k || c.toLowerCase().includes(k) || String(n).toLowerCase().includes(k)).slice(0, 50)
@@ -77,6 +108,8 @@ export function ComplaintEditorModal({ initial, isDealer, dealers, dealerCountri
     e.preventDefault()
     if (!form.title.trim() || !form.summary.trim()) return alert(t('제목과 내용을 입력해 주세요.'))
     if (!isDealer && !form.dealer_code) return alert(t('대리점을 선택해 주세요.'))
+    if (ef && (!sn || sn.includes(','))) return alert(t('초도불량은 시리얼 번호를 1대만 입력해 주세요. 여러 대면 한 대씩 접수합니다.'))
+    if (ef && shipDays !== null && (shipDays < 0 || shipDays > EF_DAYS) && !confirm(t('출고 후 90일 이내인 장비가 아닙니다. 그래도 초도불량으로 접수하시겠습니까?'))) return
     setSaving(true)
     try {
       const country = dealerCountries[form.dealer_code] || f0.country || ''
@@ -85,7 +118,7 @@ export function ComplaintEditorModal({ initial, isDealer, dealers, dealerCountri
         form: { ...f0, model: form.model, serial_number: form.serial_number.trim().toUpperCase(), category: form.category,
           hospital: form.hospital.trim(), writer_name: form.writer_name.trim(), contact: form.contact.trim(), country },
       }
-      if (!isDealer) base.dealer_code = form.dealer_code
+      if (!isDealer) { base.dealer_code = form.dealer_code; base.replacement_serial = ef ? replacement.trim().toUpperCase() || null : null }
       let id = initial?.id
       if (!id) {
         const { data, error } = await supabase.from('linked_docs').insert([{
@@ -151,9 +184,22 @@ export function ComplaintEditorModal({ initial, isDealer, dealers, dealerCountri
             </select>
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">{t('시리얼 번호 (선택)')}</label>
-            <input value={form.serial_number} onChange={e => setForm({ ...form, serial_number: e.target.value })} className={`${input} font-mono`} placeholder={t('여러 대면 쉼표로 구분')} />
+            <label className="block font-bold text-slate-700 mb-1">{ef ? `${t('불량 장비 시리얼 번호')} *` : t('시리얼 번호 (선택)')}</label>
+            <input required={ef} value={form.serial_number} onChange={e => setForm({ ...form, serial_number: e.target.value })} className={`${input} font-mono`} placeholder={ef ? t('1대만 입력') : t('여러 대면 쉼표로 구분')} />
+            {ef && ship && ship.sn === sn && (
+              <p className={`text-[11px] mt-1 font-bold ${shipDays !== null && shipDays >= 0 && shipDays <= EF_DAYS ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {!ship.found ? t('생산이력에 없는 시리얼입니다. 번호를 확인해 주세요.')
+                  : shipDays === null ? t('출고일 정보가 없습니다. 출고일을 직접 확인해 주세요.')
+                  : `${t('출고일')} ${ship.date} · ${shipDays}${t('일 경과')} · ${shipDays >= 0 && shipDays <= EF_DAYS ? t('90일 이내') : t('90일 이내 아님')}`}
+              </p>
+            )}
           </div>
+          {ef && !isDealer && (
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">{t('교체 장비 시리얼 번호')}</label>
+              <input value={replacement} onChange={e => setReplacement(e.target.value)} className={`${input} font-mono`} placeholder={t('교체 출고 후 입력해도 됩니다')} />
+            </div>
+          )}
           <div>
             <label className="block font-bold text-slate-700 mb-1">{t('병원 (선택)')}</label>
             <input value={form.hospital} onChange={e => setForm({ ...form, hospital: e.target.value })} className={input} />
@@ -204,9 +250,9 @@ export function ComplaintEditorModal({ initial, isDealer, dealers, dealerCountri
 // ------------------------------------------------------------------
 // 보기 (대리점: 내용 + 본사 처리 내용 / 본사: + 상태·처리 입력, MR 연결, 내부 의견)
 // ------------------------------------------------------------------
-export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId, isAdmin, mrDocs, onClose, onEdit, onChanged, onOpenMr, onCreateMr, onOpenCase, onDeleted }: {
+export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId, isAdmin, isQaApprover, mrDocs, onClose, onEdit, onChanged, onOpenMr, onCreateMr, onOpenCase, onDeleted }: {
   doc: LinkedDoc; isDealer: boolean; dealers: Record<string, string>; myName: string
-  myUserId?: string | null; isAdmin?: boolean; mrDocs: LinkedDoc[]
+  myUserId?: string | null; isAdmin?: boolean; isQaApprover?: boolean; mrDocs: LinkedDoc[]
   onClose: () => void; onEdit: () => void; onChanged: (d?: LinkedDoc) => void
   onOpenMr?: (d: LinkedDoc) => void; onCreateMr?: (complaint: LinkedDoc) => void
   onOpenCase?: (caseId: string) => void; onDeleted?: () => void
@@ -215,7 +261,7 @@ export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId,
   const d: any = doc
   const f = doc.form || {}
   const [urls, setUrls] = useState<Record<string, string>>({})
-  const [resp, setResp] = useState({ status: doc.status || '접수', hq_response: d.hq_response || '' })
+  const [resp, setResp] = useState({ status: doc.status || '접수', hq_response: d.hq_response || '', replacement: doc.replacement_serial || '' })
   const [saving, setSaving] = useState(false)
   const [mrIds, setMrIds] = useState<string[]>([])
   const [cases, setCases] = useState<any[]>([])
@@ -238,13 +284,39 @@ export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId,
       }
       await loadLinks()
     })()
-    setResp({ status: doc.status || '접수', hq_response: d.hq_response || '' })
+    setResp({ status: doc.status || '접수', hq_response: d.hq_response || '', replacement: doc.replacement_serial || '' })
   }, [doc])
 
+  const approval = doc.qa_approval || 'pending'
   const saveResponse = async () => {
+    const closing = ['조치완료', '종결'].includes(resp.status) && resp.status !== doc.status
+    if (closing && approval === 'pending' && !confirm(t('아직 QA 승인 전입니다. 그래도 이 상태로 저장하시겠습니까?'))) return
+    if (closing && isEf(doc) && approval === 'approved' && !resp.replacement.trim() && !confirm(t('교체 장비 시리얼 번호가 비어 있습니다. 그래도 이 상태로 저장하시겠습니까?'))) return
     setSaving(true)
     const patch: any = { status: resp.status, hq_response: resp.hq_response.trim() || null }
+    if (isEf(doc)) patch.replacement_serial = resp.replacement.trim().toUpperCase() || null
     if ((resp.hq_response.trim() || '') !== (d.hq_response || '')) { patch.response_date = today(); patch.response_by = myName }
+    const { data, error } = await supabase.from('linked_docs').update(patch).eq('id', doc.id).select().single()
+    setSaving(false)
+    if (error) return alert(`${t('저장 실패')}: ${error.message}`)
+    onChanged(data as LinkedDoc)
+  }
+
+  // ✅ QA 승인 / 반려 / 승인 취소
+  const decide = async (v: 'approved' | 'rejected' | 'pending') => {
+    let comment: string | null = null
+    if (v === 'pending') {
+      if (!confirm(t('승인(반려)을 취소하고 승인 대기로 되돌리시겠습니까?'))) return
+    } else {
+      const ask = v === 'rejected' ? t('반려 사유를 입력해 주세요.') : isEf(doc) ? t('초도불량으로 인정하고 장비 교체를 승인합니다. 의견을 입력해 주세요. (선택)') : t('고객불만을 승인합니다. 의견을 입력해 주세요. (선택)')
+      comment = prompt(ask)
+      if (comment === null) return
+      comment = comment.trim()
+      if (v === 'rejected' && !comment) return alert(t('반려 사유를 입력해 주세요.'))
+    }
+    setSaving(true)
+    const patch: any = { qa_approval: v, qa_approval_comment: comment || null }
+    if (v === 'approved' && (doc.status || '접수') === '접수') patch.status = '검토중'
     const { data, error } = await supabase.from('linked_docs').update(patch).eq('id', doc.id).select().single()
     setSaving(false)
     if (error) return alert(`${t('저장 실패')}: ${error.message}`)
@@ -293,7 +365,7 @@ export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId,
     <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-[70]">
       <div className="bg-white rounded-2xl w-[min(960px,96vw)] max-h-[92vh] overflow-y-auto p-6 space-y-4 text-sm shadow-2xl">
         <div className="flex items-center gap-2 flex-wrap">
-          <ComplaintStatusBadge status={doc.status} />
+          <ComplaintStatusBadge status={doc.status} />{!isDealer && <ApprovalBadge value={approval} />}
           <h3 className="text-lg font-black text-slate-800"><span className="font-mono">{doc.doc_no}</span> · {doc.title}</h3>
           <div className="ml-auto flex gap-2">
             {canEdit && <button onClick={onEdit} className="border border-slate-200 hover:bg-slate-100 rounded-lg px-3 py-1 text-sm font-bold">{t('✏️ 수정')}</button>}
@@ -308,6 +380,7 @@ export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId,
           {row('유형', f.category ? t(f.category) : '')}
           {row('모델', f.model)}
           {row('시리얼 번호', f.serial_number && <span className="font-mono">{f.serial_number}</span>)}
+          {isEf(doc) && row('교체 장비 S/N', doc.replacement_serial && <span className="font-mono">{doc.replacement_serial}</span>)}
           {row('병원', f.hospital)}
           {row('작성자', f.writer_name)}
           {row('접수일', doc.doc_date && <span className="font-mono">{doc.doc_date}</span>)}
@@ -329,6 +402,31 @@ export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId,
           </div>
         )}
 
+        {/* QA 승인 (본사 전용) */}
+        {!isDealer && (
+          <div className={`border-2 rounded-xl p-4 space-y-2 ${approval === 'approved' ? 'border-emerald-200 bg-emerald-50/40' : approval === 'rejected' ? 'border-rose-200 bg-rose-50/40' : 'border-amber-200 bg-amber-50/40'}`}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="font-black text-slate-800">{isEf(doc) ? t('✅ QA 승인 (초도불량 · 장비 교체)') : t('✅ QA 승인')}</p>
+              <ApprovalBadge value={approval} />
+              {doc.qa_approval_at && <span className="text-[11px] text-slate-500">{doc.qa_approval_name || ''} · {new Date(doc.qa_approval_at).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16)}</span>}
+              {isQaApprover && (
+                <div className="ml-auto flex gap-2">
+                  {approval === 'pending' ? (
+                    <>
+                      <button onClick={() => decide('approved')} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg px-4 py-1.5 text-sm font-bold disabled:opacity-50">{isEf(doc) ? t('장비 교체 승인') : t('승인')}</button>
+                      <button onClick={() => decide('rejected')} disabled={saving} className="bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 rounded-lg px-4 py-1.5 text-sm font-bold disabled:opacity-50">{t('반려')}</button>
+                    </>
+                  ) : (
+                    <button onClick={() => decide('pending')} disabled={saving} className="bg-white border border-slate-300 text-slate-600 hover:bg-slate-50 rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50">{approval === 'approved' ? t('승인 취소') : t('반려 취소')}</button>
+                  )}
+                </div>
+              )}
+            </div>
+            {doc.qa_approval_comment && <p className="whitespace-pre-line text-slate-700">{doc.qa_approval_comment}</p>}
+            {approval === 'pending' && !isQaApprover && <p className="text-xs text-slate-500">{t('품질보증그룹의 승인을 기다리고 있습니다.')}</p>}
+          </div>
+        )}
+
         {/* 본사 처리 내용 (대리점 공개) */}
         <div className="border-2 border-blue-100 bg-blue-50/40 rounded-xl p-4 space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
@@ -345,6 +443,12 @@ export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId,
                 <select value={resp.status} onChange={e => setResp({ ...resp, status: e.target.value })} className="border rounded-lg px-2 py-1.5 text-sm font-bold bg-white">
                   {COMPLAINT_STATUSES.map(s => <option key={s} value={s}>{t(s)}</option>)}
                 </select>
+                {isEf(doc) && (
+                  <>
+                    <label className="text-xs font-bold text-slate-600 ml-3">{t('교체 장비 S/N')}</label>
+                    <input value={resp.replacement} onChange={e => setResp({ ...resp, replacement: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm font-mono bg-white uppercase w-48" />
+                  </>
+                )}
               </div>
               <textarea rows={4} value={resp.hq_response} onChange={e => setResp({ ...resp, hq_response: e.target.value })}
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white resize-y"
@@ -434,13 +538,23 @@ export function ComplaintsTab({ docs, isDealer, dealers, mrCounts = {}, commentC
   const [status, setStatus] = useState('all')
   const [dealer, setDealer] = useState('all')
   const [q, setQ] = useState('')
+  const thisYear = today().slice(0, 4)
+  const [year, setYear] = useState(thisYear)
+  const [cat, setCat] = useState('all')
+  const [appr, setAppr] = useState('all')
+  const years = Array.from(new Set([thisYear, ...docs.map(d => (d.doc_date || '').slice(0, 4)).filter(Boolean)])).sort().reverse()
+  const inYear = docs.filter(d => year === 'all' || (d.doc_date || '').slice(0, 4) === year)
+  const efs = inYear.filter(isEf)
+  const byModel = Object.entries(efs.reduce((m: Record<string, number>, d) => { const k = d.form?.model || '-'; m[k] = (m[k] || 0) + 1; return m }, {})).sort((a, b) => b[1] - a[1])
   const dealerList = Array.from(new Set(docs.map((d: any) => d.dealer_code).filter(Boolean))) as string[]
-  const list = docs.filter((d: any) =>
+  const list = inYear.filter((d: any) =>
+    (cat === 'all' || d.form?.category === cat) &&
+    (appr === 'all' || (d.qa_approval || 'pending') === appr) &&
     (status === 'all' || (status === 'open' ? !['조치완료', '종결'].includes(d.status || '접수') : (d.status || '접수') === status)) &&
     (dealer === 'all' || d.dealer_code === dealer) &&
-    (!q.trim() || [d.doc_no, d.title, d.summary || '', d.form?.model || '', d.form?.serial_number || '', dealers[d.dealer_code] || '']
+    (!q.trim() || [d.doc_no, d.title, d.summary || '', d.form?.model || '', d.form?.serial_number || '', d.replacement_serial || '', dealers[d.dealer_code] || '']
       .some((x: string) => x.toLowerCase().includes(q.trim().toLowerCase()))))
-  const count = (s: string) => docs.filter(d => (d.status || '접수') === s).length
+  const count = (s: string) => inYear.filter(d => (d.status || '접수') === s).length
 
   return (
     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
@@ -448,6 +562,14 @@ export function ComplaintsTab({ docs, isDealer, dealers, mrCounts = {}, commentC
         <h3 className="text-xl font-black text-slate-800">{t('📣 고객불만')}</h3>
         <span className="text-sm bg-slate-100 px-3 py-1 rounded-lg font-bold">{t('총')} {list.length}{t('건')}</span>
         <div className="ml-auto flex gap-2 flex-wrap">
+          <select value={year} onChange={e => setYear(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold">
+            {years.map(y => <option key={y} value={y}>{y}</option>)}
+            <option value="all">{t('연도: 전체')}</option>
+          </select>
+          <select value={cat} onChange={e => setCat(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold">
+            <option value="all">{t('유형: 전체')}</option>
+            {COMPLAINT_CATEGORIES.map(c => <option key={c} value={c}>{t(c)}</option>)}
+          </select>
           <select value={status} onChange={e => setStatus(e.target.value)} className="border rounded-lg px-2 py-2 text-sm font-bold">
             <option value="all">{t('상태: 전체')}</option>
             <option value="open">{t('진행 중 (조치완료·종결 제외)')}</option>
@@ -463,6 +585,25 @@ export function ComplaintsTab({ docs, isDealer, dealers, mrCounts = {}, commentC
           <button onClick={onCreate} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-lg">{t('+ 고객불만 접수')}</button>
         </div>
       </div>
+      {!isDealer && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <button onClick={() => setCat(cat === EARLY_FAILURE ? 'all' : EARLY_FAILURE)} className={`border-2 rounded-xl p-3 text-left border-rose-200 bg-rose-50/50 ${cat === EARLY_FAILURE ? 'ring-2 ring-rose-400' : ''}`}>
+            <p className="text-xs font-bold text-rose-700">{t('초도불량')} ({year === 'all' ? t('전체 기간') : year})</p>
+            <p className="text-2xl font-black text-rose-700">{efs.length}<span className="text-sm">{t('건')}</span></p>
+            <p className="text-[11px] text-slate-500 truncate">{byModel.length ? byModel.map(([m, n]) => `${m} ${n}`).join(' · ') : '-'}</p>
+          </button>
+          <button onClick={() => setAppr(appr === 'pending' ? 'all' : 'pending')} className={`border-2 rounded-xl p-3 text-left border-amber-200 bg-amber-50/50 ${appr === 'pending' ? 'ring-2 ring-amber-400' : ''}`}>
+            <p className="text-xs font-bold text-amber-700">{t('QA 승인 대기')}</p>
+            <p className="text-2xl font-black text-amber-700">{inYear.filter(d => (d.qa_approval || 'pending') === 'pending').length}<span className="text-sm">{t('건')}</span></p>
+            <p className="text-[11px] text-slate-500">{t('누르면 대기 건만 표시')}</p>
+          </button>
+          <div className="border-2 rounded-xl p-3 border-slate-200 bg-slate-50/50">
+            <p className="text-xs font-bold text-slate-600">{t('장비 교체 진행 (초도불량)')}</p>
+            <p className="text-2xl font-black text-slate-700">{efs.filter(d => d.replacement_serial).length}<span className="text-sm"> / {efs.filter(d => d.qa_approval === 'approved').length}{t('건')}</span></p>
+            <p className="text-[11px] text-slate-500">{t('교체 S/N 입력 / 교체 승인')}</p>
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
         {COMPLAINT_STATUSES.map(s => (
           <button key={s} onClick={() => setStatus(status === s ? 'all' : s)} className={`border rounded-xl p-3 text-left ${status === s ? 'ring-2 ring-blue-400' : ''} ${STATUS_CLS[s]}`}>
@@ -474,20 +615,23 @@ export function ComplaintsTab({ docs, isDealer, dealers, mrCounts = {}, commentC
         <table className="w-full text-left text-sm whitespace-nowrap">
           <thead className="bg-slate-100 text-slate-700">
             <tr>
-              <th className="p-3">{t('번호')}</th><th className="p-3">{t('상태')}</th>{!isDealer && <th className="p-3">{t('대리점')}</th>}
-              <th className="p-3">{t('유형')}</th><th className="p-3">{t('모델')}</th><th className="p-3">{t('제목')}</th><th className="p-3">{t('접수일')}</th>
+              <th className="p-3">{t('번호')}</th><th className="p-3">{t('상태')}</th>{!isDealer && <th className="p-3">{t('QA 승인')}</th>}{!isDealer && <th className="p-3">{t('대리점')}</th>}
+              <th className="p-3">{t('유형')}</th><th className="p-3">{t('모델')}</th><th className="p-3">{t('시리얼 번호')}</th><th className="p-3">{t('교체 장비 S/N')}</th><th className="p-3">{t('제목')}</th><th className="p-3">{t('접수일')}</th>
               <th className="p-3">{t('본사 처리')}</th>{!isDealer && <th className="p-3">MR</th>}
             </tr>
           </thead>
           <tbody>
-            {list.length === 0 && <tr><td colSpan={isDealer ? 7 : 9} className="p-6 text-center text-slate-400">{t('등록된 고객불만이 없습니다.')}</td></tr>}
+            {list.length === 0 && <tr><td colSpan={isDealer ? 9 : 12} className="p-6 text-center text-slate-400">{t('등록된 고객불만이 없습니다.')}</td></tr>}
             {list.map((d: any) => (
               <tr key={d.id} onClick={() => onOpen(d)} className="border-t border-slate-100 hover:bg-blue-50 cursor-pointer">
                 <td className="p-3 font-mono font-bold text-blue-700">{d.doc_no}</td>
                 <td className="p-3"><ComplaintStatusBadge status={d.status} /></td>
+                {!isDealer && <td className="p-3"><ApprovalBadge value={d.qa_approval} /></td>}
                 {!isDealer && <td className="p-3 max-w-[180px] truncate">{dealers[d.dealer_code] || d.dealer_code || '-'}</td>}
-                <td className="p-3">{d.form?.category ? t(d.form.category) : '-'}</td>
+                <td className="p-3">{isEf(d) ? <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-600 text-white">{t('초도불량')}</span> : d.form?.category ? t(d.form.category) : '-'}</td>
                 <td className="p-3">{d.form?.model || '-'}</td>
+                <td className="p-3 font-mono max-w-[180px] truncate">{d.form?.serial_number || '-'}</td>
+                <td className="p-3 font-mono">{d.replacement_serial || '-'}</td>
                 <td className="p-3 max-w-md truncate">{d.title}{!isDealer && commentCounts[d.id] ? <span className="ml-2 text-[11px] font-bold text-slate-500">💬{commentCounts[d.id]}</span> : null}</td>
                 <td className="p-3 font-mono text-slate-600">{d.doc_date || '-'}</td>
                 <td className="p-3">{d.hq_response ? <span className="text-emerald-700 font-bold">{t('답변 있음')}</span> : <span className="text-slate-300">-</span>}</td>
