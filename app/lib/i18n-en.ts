@@ -923,6 +923,7 @@ export const en: Record<string, string> = {
   "백업 실패 (파일이 만들어지지 않았습니다)": "Backup failed (no file was created)",
   "데이터": "Rows",
   "승인 대기": "Awaiting approval",
+  "생산 데이터 불러오는 중...": "Loading production data...",
   // ── 2026-12-22 고객불만 QA 승인 / 초도불량 유형 ──
   "고객불만 접수": "Complaints",
   "진행 중": "Open:",
