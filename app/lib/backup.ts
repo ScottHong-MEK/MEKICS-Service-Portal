@@ -5,44 +5,25 @@ import { APP_VERSION } from './version'
 // 💾 포털 백업 (관리자): 데이터 전체 + 표 구조 + 첨부파일을 zip 하나로 내려받기
 //  - 로그인 비밀번호와 프로그램 소스(GitHub)는 포함되지 않음
 //  - audit_log 의 부품 구성 최초 업로드 기록(8만여 건)은 용량 때문에 제외
-const TABLES: [string, string[]][] = [
-  ['approval_documents', ['id']], ['approval_lines', ['id']], ['audit_log', ['id']], ['comments', ['id']], ['dealer_contacts', ['id']],
-  ['dealers', ['code']], ['doc_relations', ['complaint_id', 'mr_id']], ['download_files', ['id']], ['equipment_components', ['id']],
-  ['equipments', ['serial_number']], ['installations', ['id']], ['linked_docs', ['id']], ['price_history', ['id']], ['price_items', ['id']],
-  ['price_models', ['model']], ['price_settings', ['key']], ['price_special', ['dealer_code', 'model', 'order_code']], ['profiles', ['user_id']],
-  ['sales_customer_map', ['sales_name']], ['sales_lines', ['id']], ['sales_records', ['id']], ['service_case_links', ['case_id', 'doc_id']],
-  ['service_cases', ['id']], ['service_parts', ['id']], ['trade_in_policies', ['id']], ['trade_ins', ['id']], ['warranties', ['id']],
-]
-const PAGE = 1000
+const PAGE = 4000
 
-// supabase-js 조회 빌더 (표마다 타입이 달라 any)
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Query = any
-
-async function readTable(name: string, keys: string[], onRows: (n: number) => void) {
-  const base = (sel: string, opt?: object): Query => {
-    const q: Query = supabase.from(name).select(sel, opt)
-    return name === 'audit_log' ? q.neq('table_name', 'equipment_components') : q
+// 한 표를 끝까지 읽기 (DB 함수가 관리자 확인 후 마지막 키 다음부터 이어서 돌려줌)
+async function readTable(name: string, onRows: (n: number) => void) {
+  const rows: unknown[] = []
+  let after: string | null = null
+  let total = 0
+  for (;;) {
+    const { data, error } = await supabase.rpc('portal_backup_rows', { p_table: name, p_after: after, p_limit: PAGE })
+    if (error) throw new Error(`${name}: ${error.message}`)
+    const page = data as { rows: unknown[]; last: string | null; total: number | null }
+    if (after === null) total = page.total ?? 0
+    for (const r of page.rows) rows.push(r)
+    onRows(page.rows.length)
+    if (!page.last || page.rows.length < PAGE) break
+    after = page.last
   }
-  const { count, error } = await base('*', { count: 'exact', head: true })
-  if (error) throw new Error(`${name}: ${error.message}`)
-  const pages = Math.ceil((count || 0) / PAGE)
-  const out: unknown[][] = new Array(pages)
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(5, pages) }, async () => {
-    while (next < pages) {
-      const i = next++
-      let q = base('*')
-      for (const k of keys) q = q.order(k)
-      const { data, error: e } = await q.range(i * PAGE, (i + 1) * PAGE - 1)
-      if (e) throw new Error(`${name}: ${e.message}`)
-      out[i] = data
-      onRows(data.length)
-    }
-  }))
-  const rows = out.flat()
   // 빠진 자료가 있으면 완성된 백업처럼 보이지 않도록 중단
-  if (rows.length !== (count || 0)) throw new Error(`${name}: ${rows.length} / ${count}`)
+  if (rows.length < total) throw new Error(`${name}: ${rows.length} / ${total}`)
   return rows
 }
 
@@ -70,8 +51,10 @@ export async function downloadBackup(onStep: (msg: string) => void) {
   files['schema.json'] = strToU8(JSON.stringify(schema))
 
   let total = 0
-  for (const [name, keys] of TABLES) {
-    const rows = await readTable(name, keys, n => { total += n; onStep(`데이터 ${total.toLocaleString()}건`) })
+  const tables = Object.keys(Object.fromEntries((schema as { constraints: { t: string; d: string }[] }).constraints.filter(c => c.d.startsWith('PRIMARY')).map(c => [c.t, 1]))).sort()
+  if (tables.length === 0) throw new Error('표 목록을 읽지 못했습니다.')
+  for (const name of tables) {
+    const rows = await readTable(name, n => { total += n; onStep(`데이터 ${total.toLocaleString()}건`) })
     counts[name] = rows.length
     files[`data/${name}.json`] = strToU8(JSON.stringify(rows))
   }
@@ -104,7 +87,7 @@ export async function downloadBackup(onStep: (msg: string) => void) {
   const url = URL.createObjectURL(new Blob([bin as BlobPart], { type: 'application/zip' }))
   const a = document.createElement('a')
   a.href = url
-  a.download = `[MEKICS] Service Portal Backup_${now.slice(0, 10).replace(/-/g, '')}.zip`
+  a.download = `[MEKICS] Service Portal Backup_${now.slice(0, 10).replace(/-/g, '')}_${now.slice(11, 16).replace(':', '')}.zip`
   document.body.appendChild(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 60000)
   return { rows: total, files: fileCount, failed: failed.length }
