@@ -3960,7 +3960,7 @@ const handleLogin = async (e: React.FormEvent) => {
           onSaved={() => { const sn = installEditor.initial?.serial_number || installEditor.sn; setInstallEditor(null); setInstallReload(k => k + 1); if (sn && searchResult) handleSearch(undefined, sn) }} />
       )}
       {mrDoc && (
-        <MrFormModal doc={mrDoc} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
+        <MrFormModal doc={mrDoc} canApprove={isFinalApprover} me={{ name: myName, department: myDept }} canAssignNo={canAssignMrNo} nextNo={nextMrNo()} userNames={portalUserNames} myUserId={session?.user?.id} isAdmin={myRole === 'hq_admin'} onCommentsChanged={loadServiceData}
           onClose={() => { setMrDoc(null); loadServiceData() }}
           onSaved={() => loadServiceData()} />
       )}

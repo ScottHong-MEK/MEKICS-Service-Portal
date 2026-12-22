@@ -7,6 +7,7 @@ import { supabase } from '@/app/lib/supabase';
 import { fetchAll } from '@/app/lib/fetchAll';
 import { DealerPicker } from '@/app/components/Dealers';
 import { toAlpha3 } from '@/app/lib/countries';
+import { downloadBackup } from '@/app/lib/backup';
 import {
   getUserList,
   createUserAccount,
@@ -39,6 +40,21 @@ export default function AdminClient() {
   const [listLoading, setListLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [showDisabled, setShowDisabled] = useState(false);
+
+  // 💾 백업
+  const [backupStep, setBackupStep] = useState('');
+  const runBackup = async () => {
+    setBackupStep('…');
+    try {
+      const r = await downloadBackup(setBackupStep);
+      const base = `${t("백업 파일을 내려받았습니다.")}\n${t("데이터")} ${r.rows.toLocaleString()} / ${t("첨부파일")} ${r.files}`;
+      alert(r.failed ? `${base}\n\n⚠️ ${t("받지 못한 첨부파일")}: ${r.failed}` : base);
+    } catch (e) {
+      alert(`${t("백업 실패 (파일이 만들어지지 않았습니다)")}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBackupStep('');
+    }
+  };
 
   // 신규 계정 폼
   const [form, setForm] = useState({ email: '', password: '', full_name: '', role: 'hq_engineer' as Role, dealer_code: '' });
@@ -193,6 +209,18 @@ export default function AdminClient() {
             {t("← 메인 포털로")}
           </Link>
         </div>
+
+        {/* 💾 백업 */}
+        <section className="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xl">
+          <div>
+            <h2 className="text-lg font-bold text-white">{t("💾 백업 다운로드")}</h2>
+            <p className="text-xs text-slate-400 mt-1">{t("데이터 전체와 첨부파일을 zip 파일 하나로 PC에 저장합니다. 매출·가격·서명이 들어 있으니 외부로 보내지 마세요.")}</p>
+          </div>
+          <button type="button" disabled={!!backupStep} onClick={runBackup}
+            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap">
+            {backupStep ? `${t("받는 중…")} ${backupStep}` : t("백업 다운로드")}
+          </button>
+        </section>
 
         {/* 📧 알림 메일 테스트 */}
         <section className="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xl">

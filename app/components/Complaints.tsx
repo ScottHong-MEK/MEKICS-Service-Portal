@@ -346,7 +346,7 @@ export function ComplaintViewerModal({ doc, isDealer, dealers, myName, myUserId,
   }, [mrDocs, mrIds, mrQ])
 
   const canEdit = isDealer ? (doc.status || '접수') === '접수' : true
-  const canDelete = !!onDeleted && !isDealer && (isAdmin || (!!myUserId && d.created_by === myUserId))
+  const canDelete = !!onDeleted && !isDealer && (isAdmin || (!!myUserId && d.created_by === myUserId && doc.qa_approval !== 'approved'))
   const remove = async () => {
     if (!confirm(`${doc.doc_no} · ${doc.title}\n\n${t('이 고객불만을 삭제하시겠습니까? 첨부 파일과 댓글도 함께 삭제됩니다.')}`)) return
     const { data, error } = await supabase.from('linked_docs').delete().eq('id', doc.id).select('id')

@@ -4,7 +4,7 @@
 //  흐름: 제품 카드 → (본사) 가격 종류 선택 또는 거래처 선택 → 전체 화면 미리보기(= PDF) → 인쇄 / 엑셀
 //  - 대리점: 카드를 누르면 자기 가격표(등급가, 특별가, 통화 반영)가 바로 열림 (my_price_list)
 //  - 본사 관리 모드: 등급별 가격 수정, 사진 변경, 품번 클릭 → 품번 카드(현재가 + 변경 이력)
-//  - 유로 = 달러 × eur_rate (price_settings, 기본 0.9), 거래처 특별가(price_special)는 해당 품목만 덮어씀
+//  - 유로 = 달러 × eur_rate (price_settings, 2026-12-22 부터 1.0 = 달러와 같은 숫자), 거래처 특별가(price_special)는 해당 품목만 덮어씀
 
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
@@ -51,7 +51,7 @@ export function PriceListTab({ isDealer, canEdit }: { isDealer: boolean; canEdit
   const { t } = useLang()
   const [items, setItems] = useState<Item[]>([])
   const [covers, setCovers] = useState<Record<string, string | null>>({})
-  const [eurRate, setEurRate] = useState(0.9)
+  const [eurRate, setEurRate] = useState(1)
   const [dealerList, setDealerList] = useState<DealerLite[]>([])
   const [userNames, setUserNames] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true)
@@ -88,7 +88,7 @@ export function PriceListTab({ isDealer, canEdit }: { isDealer: boolean; canEdit
       if (it.error) alert(`${t('가격표 조회 실패')}: ${it.error.message}`)
       setItems((it.data || []) as Item[])
       setCovers(Object.fromEntries((pm.data || []).map((m: { model: string; cover_url: string | null }) => [m.model, m.cover_url])))
-      if (st.data?.value) setEurRate(Number(st.data.value) || 0.9)
+      if (st.data?.value) setEurRate(Number(st.data.value) || 1)
       setDealerList((dl.data || []) as DealerLite[])
       setUserNames(Object.fromEntries((pf.data || []).map((p: { user_id: string; full_name: string | null; name_en: string | null }) => [p.user_id, p.full_name || p.name_en || ''])))
     }

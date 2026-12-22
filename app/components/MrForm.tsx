@@ -53,7 +53,7 @@ export const isTempMrNo = (no?: string) => !no || no.includes('임시')
 const dot = (d?: string) => (d ? d.replace(/-/g, '.') : '')
 const sd = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }).replace(/\.\s*$/, '').replace(/\.\s/g, '/') : '')
 
-export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, userNames = [], myUserId, isAdmin, onCommentsChanged }: {
+export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, userNames = [], myUserId, isAdmin, canApprove, onCommentsChanged }: {
   doc: LinkedDoc & { form?: any }
   me: { name: string; department?: string | null }
   onClose: () => void
@@ -61,6 +61,7 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
   canAssignNo?: boolean          // 품질보증그룹: MR 번호 부여/수정
   nextNo?: string                // 다음 번호 제안 (MR-연도-순번)
   userNames?: string[]           // 접수 담당자 입력 도우미
+  canApprove?: boolean           // '승인' 칸 서명: 최종 승인 권한자(그룹장/팀장)와 관리자만
   myUserId?: string | null; isAdmin?: boolean; onCommentsChanged?: () => void
 }) {
   const { t } = useLang()
@@ -197,6 +198,8 @@ export function MrFormModal({ doc, me, onClose, onSaved, canAssignNo, nextNo, us
             {sigImgs[s.uid] ? <img src={sigImgs[s.uid] as string} alt="sign" className="max-h-9 max-w-[90px] object-contain" /> : <span className="font-bold text-[12px]">{s.name}</span>}
             <button onClick={() => sign(slot, false)} disabled={busy} className="absolute top-0 right-0 hidden group-hover:block text-[9px] text-rose-600 bg-white/90 border border-rose-200 rounded px-1 print:hidden">{t('취소')}</button>
           </>
+        ) : slot === 'approved' && !canApprove ? (
+          <span className="text-[10px] text-slate-300 print:hidden">{t('승인 대기')}</span>
         ) : (
           <button onClick={() => sign(slot, true)} disabled={busy} className="text-[10px] text-blue-600 border border-dashed border-blue-300 rounded px-1.5 py-0.5 hover:bg-blue-50 print:hidden">{t('✍️ 서명')}</button>
         )}
