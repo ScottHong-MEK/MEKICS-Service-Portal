@@ -3,6 +3,7 @@
 // 💹 매출 분석 (마케팅팀 매출 DB 기반)
 //  - 엑셀 업로드: 'DB' 시트를 그대로 올리면, 같은 '매출월' 데이터는 새 파일로 교체
 //  - 거래처명 → 거래처 코드는 sales_customer_map 으로 연결 (처음 보는 이름은 아래에서 바로 지정)
+//  - 거래처 TOP 에서 거래처를 누르면 월별·품목별 매출과 전체 내역을 볼 수 있음
 //  - 기간 / 국내·해외 / 품목구분(서비스 등) 필터 → 월별 추이, 구분별 합계, 거래처·품목 TOP
 
 import { useEffect, useMemo, useState } from 'react'
@@ -11,8 +12,9 @@ import { supabase } from '../lib/supabase'
 import { fetchAll, chunk } from '../lib/fetchAll'
 import { useLang } from '../lib/i18n'
 import { DealerPicker } from './Dealers'
+import { SalesCustomerModal } from './SalesCustomerModal'
 
-type Line = {
+export type Line = {
   id?: number; year: number | null; quarter: string | null; month: number | null; sales_month: string | null; sales_date: string | null
   continent: string | null; country: string | null; customer_name: string | null; item_code: string | null; item_name: string | null; spec: string | null
   qty: number | null; currency: string | null; fx_rate: number | null; unit_price: number | null; amount_fx: number | null; amount_krw: number | null
@@ -63,8 +65,8 @@ const toMonth = (v: any, date: string | null): string | null => {
   return date ? `${date.slice(0, 4)}.${date.slice(5, 7)}` : null
 }
 
-const eok = (n: number) => `${(n / 1e8).toFixed(2)}억`
-const won = (n: number) => `₩${Math.round(n).toLocaleString()}`
+export const eok = (n: number) => `${(n / 1e8).toFixed(2)}억`
+export const won = (n: number) => `₩${Math.round(n).toLocaleString()}`
 
 export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: Record<string, string>; canUpload?: boolean; onUploaded?: () => void | Promise<void> }) {
   const { t } = useLang()
@@ -77,6 +79,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   const [region, setRegion] = useState<SalesSeg>('all')
   const [types, setTypes] = useState<string[]>([])          // 비어 있으면 전체
   const [assign, setAssign] = useState<Record<string, string>>({})
+  const [picked, setPicked] = useState<string | null>(null)   // 상세를 볼 거래처 (거래처 코드 또는 '? 이름')
 
   const load = async () => {
     setLoading(true)
@@ -115,7 +118,8 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   const segAmt = (k: SalesSeg) => base.filter(l => inSeg(l, k)).reduce((a, l) => a + amt(l), 0)
 
   const dealerOf = (name?: string | null) => (name ? map[name] : null) || null
-  const custLabel = (name: string) => { const c = dealerOf(name); return c ? `${dealers[c] || name}` : name }
+  const custKey = (l: Line) => l.customer_name ? (dealerOf(l.customer_name) || `? ${l.customer_name}`) : null
+  const custKeyLabel = (k: string) => k.startsWith('? ') ? `${k.slice(2)} (${t('미매칭')})` : `${dealers[k] || k} (${k})`
 
   // 그룹 합계
   const group = (key: (l: Line) => string | null | undefined, limit = 12) => {
@@ -164,6 +168,17 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
         return r.includes('거래처명') && r.includes('매출액(원화)')
       }) || wb.SheetNames[0]]
       const raw = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: null })
+      // 🛡️ 형식 확인 — 기존 데이터를 지우기 전에 막음 (OMEGA 매출현황을 여기에 올려 금액이 비워지던 문제 방지)
+      const heads = new Set(raw.slice(0, 50).flatMap(r => Object.keys(r)).map(h => h.replace(/\s+/g, '')))
+      if (heads.has('LOT번호') || heads.has('매출액(자사)')) {
+        setUploading(false)
+        return alert(t("이 파일은 OMEGA 매출현황입니다. 위쪽 '시리얼별 판매 내역' 탭의 초록색 '매출현황 업로드' 버튼으로 올려 주세요.\n\n기존 데이터는 바뀌지 않았습니다."))
+      }
+      const missing = ['거래처명', '매출액(원화)', '담당부서', '품목구분'].filter(h => !heads.has(h))
+      if (missing.length) {
+        setUploading(false)
+        return alert(`${t('필요한 머리글이 없어 올리지 않았습니다. 기존 데이터는 바뀌지 않았습니다.')}\n\n${missing.join(', ')}`)
+      }
       const batch = `${file.name} · ${new Date().toISOString()}`
       const parsed: Line[] = raw.map(r0 => {
         // 머리글 앞뒤 공백 제거 (예: ' 지역 ' → '지역')
@@ -184,15 +199,29 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
         }
       }).filter(l => l.sales_month && l.customer_name)
       if (parsed.length === 0) { setUploading(false); return alert(t("올릴 데이터가 없습니다. 'DB' 시트와 머리글(거래처명, 매출월, 매출액(원화) 등)을 확인해 주세요.")) }
+      const noAmt = parsed.filter(l => l.amount_krw === null).length
+      if (noAmt > parsed.length / 2) {
+        setUploading(false)
+        return alert(`${t('금액이 비어 있는 줄이 절반을 넘어 올리지 않았습니다. 기존 데이터는 바뀌지 않았습니다.')} (${noAmt.toLocaleString()} / ${parsed.length.toLocaleString()})`)
+      }
       const ms = Array.from(new Set(parsed.map(l => l.sales_month!))).sort()
       const sum = parsed.reduce((a, l) => a + (l.amount_krw || 0), 0)
       if (!confirm(`${parsed.length.toLocaleString()}${t('건')} · ${ms[0]} ~ ${ms[ms.length - 1]} · ${eok(sum)}\n\n${t('같은 매출월의 기존 데이터는 이 파일로 교체됩니다. 올리시겠습니까?')}`)) { setUploading(false); return }
-      for (const part of chunk(ms, 50)) {
-        const { error } = await supabase.from('sales_lines').delete().in('sales_month', part)
-        if (error) throw new Error(error.message)
+      // 새 데이터를 먼저 넣고, 다 들어간 뒤에 같은 매출월의 예전 데이터를 지움 (중간에 실패해도 기존 데이터가 남도록)
+      const { data: last, error: lastErr } = await supabase.from('sales_lines').select('id').order('id', { ascending: false }).limit(1)
+      if (lastErr) throw new Error(lastErr.message)
+      const lastId = last?.[0]?.id ?? 0
+      try {
+        for (const part of chunk(parsed, 500)) {
+          const { error } = await supabase.from('sales_lines').insert(part)
+          if (error) throw new Error(error.message)
+        }
+      } catch (e) {
+        await supabase.from('sales_lines').delete().eq('batch', batch)   // 넣다 만 줄 되돌리기
+        throw e
       }
-      for (const part of chunk(parsed, 500)) {
-        const { error } = await supabase.from('sales_lines').insert(part)
+      for (const part of chunk(ms, 50)) {
+        const { error } = await supabase.from('sales_lines').delete().in('sales_month', part).lte('id', lastId)
         if (error) throw new Error(error.message)
       }
       alert(`${t('업로드 완료')}: ${parsed.length.toLocaleString()}${t('건')}`)
@@ -208,15 +237,17 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
   const chip = (on: boolean) => `px-3 py-1.5 rounded-lg border text-xs font-bold transition ${on ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`
   const card = 'bg-white p-5 rounded-2xl border border-slate-200 shadow-sm'
 
-  const Table = ({ title, data, label, showQty }: { title: string; data: [string, { amt: number; qty: number; n: number }][]; label?: (k: string) => string; showQty?: boolean }) => {
+  const Table = ({ title, data, label, showQty, onPick, hint }: { title: string; data: [string, { amt: number; qty: number; n: number }][]; label?: (k: string) => string; showQty?: boolean; onPick?: (k: string) => void; hint?: string }) => {
     const max = Math.max(1, ...data.map(d => d[1].amt))
     return (
       <div className={card}>
-        <h4 className="font-black text-slate-800 mb-3">{title}</h4>
+        <h4 className="font-black text-slate-800 mb-3">{title}{hint ? <span className="ml-2 text-[11px] font-medium text-slate-400">{hint}</span> : null}</h4>
         {data.length === 0 ? <p className="text-sm text-slate-400 py-4 text-center">{t('데이터가 없습니다.')}</p> : (
           <div className="space-y-1.5">
             {data.map(([k, v], i) => (
-              <div key={k} className="text-xs">
+              <div key={k} onClick={onPick ? () => onPick(k) : undefined} role={onPick ? 'button' : undefined} tabIndex={onPick ? 0 : undefined}
+                onKeyDown={onPick ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(k) } } : undefined}
+                className={`text-xs ${onPick ? 'cursor-pointer rounded-lg -mx-2 px-2 py-0.5 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-300' : ''}`}>
                 <div className="flex justify-between gap-2">
                   <span className="truncate text-slate-700 font-medium"><span className="text-slate-400 font-bold mr-1.5">{i + 1}</span>{label ? label(k) : k}</span>
                   <span className="font-mono font-bold text-slate-800 whitespace-nowrap">{eok(v.amt)}{showQty ? <span className="text-slate-400 font-normal ml-1.5">· {v.qty.toLocaleString()}{t('개')}</span> : null}</span>
@@ -299,13 +330,18 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
             <Table title={t('제품군별 (품목구분2)')} data={group(l => l.item_type2 === 'VENt' ? 'VENT' : l.item_type2)} />
             <Table title={t('모델별 (품목구분3)')} data={group(l => l.item_type3, 15)} />
             <Table title={t('국가별')} data={group(l => l.country, 15)} />
-            <Table title={t('거래처 TOP 15')} data={group(l => l.customer_name ? (dealerOf(l.customer_name) || `? ${l.customer_name}`) : null, 15)}
-              label={k => k.startsWith('? ') ? `${k.slice(2)} (${t('미매칭')})` : `${dealers[k] || k} (${k})`} />
+            <Table title={t('거래처 TOP 15')} data={group(custKey, 15)} label={custKeyLabel}
+              onPick={k => setPicked(k)} hint={t('누르면 상세')} />
           </div>
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             <Table title={t('품목 TOP 20 (금액)')} data={group(l => l.item_code ? `${l.item_code} · ${l.item_name || ''}` : null, 20)} showQty />
             <Table title={t('대분류 / 중분류')} data={group(l => [l.cat_l, l.cat_m].filter(Boolean).join(' / ') || null, 20)} />
           </div>
+
+          {picked && (
+            <SalesCustomerModal title={custKeyLabel(picked)} rows={rows.filter(l => custKey(l) === picked)} onClose={() => setPicked(null)}
+              filter={[`${from} ~ ${to}`, region === 'all' ? '' : t(region), types.join(', ')].filter(Boolean).join(' · ')} />
+          )}
 
           {/* 미매칭 거래처 */}
           {unmapped.length > 0 && (

@@ -250,10 +250,13 @@ const ORDER_CODE_MAP: Record<string, string> = {
   "MV0030_00": "MV50", "PG0001_00": "상품", "PG0001_07": "상품", "PG0023_02": "상품", "PG0027_02": "상품", "PG0141_01": "상품"
 }
 
+const KNOWN_ITEM_TYPES = new Set(['제품', '상품', '서비스', ...Object.values(ORDER_CODE_MAP)])
 const getItemTypeByOrderCode = (orderCode: string, fallbackType: string) => {
   const code = String(orderCode || '').trim().toUpperCase()
   if (ORDER_CODE_MAP[code]) return ORDER_CODE_MAP[code]
-  return fallbackType || '제품'
+  // OMEGA '비고'에는 주소·메모가 들어오기도 하므로, 아는 구분값일 때만 사용 (긴 비고 때문에 저장이 실패하던 문제 방지)
+  const fb = String(fallbackType || '').trim()
+  return KNOWN_ITEM_TYPES.has(fb) ? fb : '제품'
 }
 
 const getModelFromSN = (sn: string, originalModel?: string) => {
