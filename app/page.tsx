@@ -16,6 +16,7 @@ import CaseMedia from './components/CaseMedia'
 import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
 import { MENUS, menuState } from './lib/menus'
+import { ExplodedView } from './components/ExplodedView'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { DealersTab, DealerPicker } from './components/Dealers'
 import { TradeInsTab } from './components/TradeIns'
@@ -285,7 +286,7 @@ export default function Dashboard() {
   const [authLoading, setAuthLoading] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'home' | 'dealerhome' | 'production' | 'sales' | 'analysis' | 'service' | 'complaints' | 'mr' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip' | 'tradein' | 'pricelist'>('home')
+  const [activeTab, setActiveTab] = useState<'home' | 'dealerhome' | 'production' | 'sales' | 'analysis' | 'service' | 'complaints' | 'mr' | 'install' | 'dealers' | 'warranty' | 'downloads' | 'myequip' | 'tradein' | 'pricelist' | 'exploded'>('home')
 
   const [navOpen, setNavOpen] = useState(false)   // 모바일: 왼쪽 메뉴 열기/닫기
   const [myDealerInfo, setMyDealerInfo] = useState<{ code: string; name: string; country: string; region: string; handled_models: string[] } | null>(null)   // 대리점 계정: 내 대리점
@@ -1145,7 +1146,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
   // 대리점 계정이 본사 전용 화면에 있으면 서비스 현황으로
   useEffect(() => {
-    if (isDealer && ['home', 'production', 'sales', 'analysis', 'mr', 'install', 'dealers', 'tradein'].includes(activeTab)) setActiveTab('dealerhome')
+    if (isDealer && ['home', 'production', 'sales', 'analysis', 'mr', 'install', 'dealers', 'tradein', 'exploded'].includes(activeTab)) setActiveTab('dealerhome')
     if (!isDealer && myRole && activeTab === 'dealerhome') setActiveTab('home')
     if (myRole && !canSeeSales && ['sales', 'analysis'].includes(activeTab)) setActiveTab(isDealer ? 'dealerhome' : 'home')
     else if (myRole && !canMenu(activeTab)) setActiveTab(isDealer ? 'dealerhome' : 'home')   // 숨긴 메뉴
@@ -1967,7 +1968,7 @@ const handleLogin = async (e: React.FormEvent) => {
   }
 
   const pageTitles = { 
-    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출 분석', analysis: '💰 매출 분석', service: '🛠️ 서비스 현황', complaints: '📣 고객불만', mr: '📝 MR (Modification Request)', dealerhome: '🏠 대시보드', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터', myequip: '📦 내 장비', tradein: '🔁 보상판매', pricelist: '💲 부품 가격표'
+    home: '📊 종합 통합 대시보드', production: '🏭 생산이력조회', sales: '💰 매출 분석', analysis: '💰 매출 분석', service: '🛠️ 서비스 현황', complaints: '📣 고객불만', mr: '📝 MR (Modification Request)', dealerhome: '🏠 대시보드', install: '🧾 설치확인서', dealers: '🏢 거래처 관리', warranty: '🔍 워런티 및 라이프사이클 조회', downloads: '📥 자료 및 SW 다운로드 센터', myequip: '📦 내 장비', tradein: '🔁 보상판매', pricelist: '💲 부품 가격표', exploded: '🧩 3D Exploded View'
   }
 
   return (
@@ -2026,6 +2027,7 @@ const handleLogin = async (e: React.FormEvent) => {
           {!isDealer && canMenu('dealers') && (<button onClick={() => { setActiveTab('dealers'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealers' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏢 거래처 관리")}</button>)}
           {canMenu('warranty') && (<button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>)}
           {canMenu('pricelist') && (<button onClick={() => { setActiveTab('pricelist'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'pricelist' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💲 부품 가격표")}</button>)}
+          {!isDealer && canMenu('exploded') && (<button onClick={() => { setActiveTab('exploded'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'exploded' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧩 3D Exploded View")}</button>)}
           {canMenu('downloads') && (<button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>)}
         </nav>
 
@@ -2791,6 +2793,7 @@ const handleLogin = async (e: React.FormEvent) => {
               reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
           )}
 
+          {activeTab === 'exploded' && !isDealer && canMenu('exploded') && <ExplodedView isAdmin={myRole === 'hq_admin'} />}
           {activeTab === 'pricelist' && canMenu('pricelist') && (
             <PriceListTab isDealer={isDealer} canEdit={!isDealer} />
           )}
