@@ -1535,9 +1535,13 @@ const handleLogin = async (e: React.FormEvent) => {
     // (3) 구성품 이력: 값이 바뀐 구성품만 새 행 추가, 이전 행은 is_current = false (이력 보존)
     const current = new Map<string, any>()
     for (const part of chunk(sns, 200)) {
-      const { data, error } = await supabase.from('equipment_components').select('*').eq('is_current', true).in('serial_number', part)
-      if (error) throw new Error(`구성품 조회 실패: ${error.message}`)
-      data?.forEach((c: any) => current.set(`${c.serial_number}|${c.component}`, c))
+      // 장비 200대 × 부품 8~9개 = 1,000행 제한을 넘으므로 끝까지 나눠 읽음 (빠진 부품이 중복 저장되던 오류 방지)
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from('equipment_components').select('*').eq('is_current', true).in('serial_number', part).order('id').range(from, from + 999)
+        if (error) throw new Error(`구성품 조회 실패: ${error.message}`)
+        data?.forEach((c: any) => current.set(`${c.serial_number}|${c.component}`, c))
+        if (!data || data.length < 1000) break
+      }
     }
     const same = (a: any, b: any) => ['lot', 'hw_version', 'sw_version', 'dc_hw_version', 'dc_sw_version'].every(k => (a[k] ?? null) === (b[k] ?? null))
     const toRetire: number[] = []
