@@ -6,7 +6,7 @@ import { useLang } from '@/app/lib/i18n';
 import { supabase } from '@/app/lib/supabase';
 import { fetchAll } from '@/app/lib/fetchAll';
 import { DealerPicker } from '@/app/components/Dealers';
-import { MenuAccess } from '@/app/components/MenuAccess';
+import { MenuAccess, type MenuPick } from '@/app/components/MenuAccess';
 import { toAlpha3 } from '@/app/lib/countries';
 import { downloadBackup } from '@/app/lib/backup';
 import {
@@ -66,7 +66,7 @@ export default function AdminClient() {
   // 직책 / 결재 권한 (profiles 테이블에서 직접 조회 — 관리자 권한)
   const [extra, setExtra] = useState<Record<string, { position: string | null; approval_level: Level }>>({});
 
-  const [menuHidden, setMenuHidden] = useState<Record<string, string[]>>({});
+  const [menuAccess, setMenuAccess] = useState<Record<string, MenuPick>>({});
 
   const loadUsers = async () => {
     setListLoading(true);
@@ -74,8 +74,8 @@ export default function AdminClient() {
     const res = await getUserList();
     if (res.success) setUsers(res.users);
     else setListError(res.message);
-    const { data: profs } = await supabase.from('profiles').select('user_id, position, approval_level, menu_hidden');
-    if (profs) setMenuHidden(Object.fromEntries(profs.map((p: any) => [p.user_id, p.menu_hidden || []])));
+    const { data: profs } = await supabase.from('profiles').select('user_id, position, approval_level, menu_hidden, menu_granted');
+    if (profs) setMenuAccess(Object.fromEntries(profs.map((p: any) => [p.user_id, { hidden: p.menu_hidden || [], granted: p.menu_granted || [] }])));
     if (profs) setExtra(Object.fromEntries(profs.map((p: any) => [p.user_id, { position: p.position, approval_level: p.approval_level || 'none' }])));
     setListLoading(false);
   };
@@ -404,7 +404,7 @@ export default function AdminClient() {
         </section>
 
         {/* 계정별 메뉴 권한표 */}
-        <MenuAccess users={visible} saved={menuHidden} dealerName={dealerName} onSaved={loadUsers} />
+        <MenuAccess users={visible} saved={menuAccess} dealerName={dealerName} onSaved={loadUsers} />
       </div>
     </div>
   );

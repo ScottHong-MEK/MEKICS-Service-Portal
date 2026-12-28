@@ -344,7 +344,7 @@ export function SalesAnalysisTab({ dealers, canUpload, onUploaded }: { dealers: 
           )}
 
           {/* 미매칭 거래처 */}
-          {unmapped.length > 0 && (
+          {canUpload && unmapped.length > 0 && (
             <div className={`${card} border-amber-300`}>
               <h4 className="font-black text-amber-700 mb-1">⚠️ {t('거래처 코드가 연결되지 않은 이름')} ({unmapped.length})</h4>
               <p className="text-xs text-slate-500 mb-3">{t('거래처를 고르고 저장하면 다음 업로드부터 자동으로 연결됩니다.')}</p>

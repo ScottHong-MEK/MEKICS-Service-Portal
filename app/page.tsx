@@ -383,8 +383,9 @@ export default function Dashboard() {
   // 관리자(hq_admin)는 마스터 권한: 최종 승인권자와 같게
   // 👁️ 계정별 메뉴 숨김 (관리자 설정에서 지정). 규칙은 lib/menus.ts
   const [menuHidden, setMenuHidden] = useState<string[]>([])
-  const canMenu = (key: string) => { const m = MENUS.find(x => x.key === key); return !m || !myRole || !['none', 'off'].includes(menuState(m, myRole, menuHidden)) }
-  const canSeeSales = myRole === 'hq_admin'   // 💰 매출은 관리자만 (DB 권한도 동일)
+  const [menuGranted, setMenuGranted] = useState<string[]>([])
+  const canMenu = (key: string) => { const m = MENUS.find(x => x.key === key); return !m || !myRole || !['none', 'off'].includes(menuState(m, myRole, menuHidden, menuGranted)) }
+  const canSeeSales = !!myRole && canMenu('sales')   // 💰 매출 조회: 관리자 + 관리자가 허용한 본사 계정 (DB 권한도 동일). 업로드·수정은 관리자만
   const isQaApprover = myLevel === 'review' || myLevel === 'final' || myRole === 'hq_admin'   // 결재 권한 (관리자 설정에서 계정별 지정)
   const isFinalApprover = myLevel === 'final' || myRole === 'hq_admin'                        // 최종 승인 (그룹장 / 팀장 / 관리자)
   // 결재 가능한 상태: 팀원 = 결재 대기, 그룹장/팀장 = 결재 대기 + 검토 완료
@@ -758,6 +759,7 @@ const handleLogin = async (e: React.FormEvent) => {
       me0 = me
       setMyRole(me?.role ?? null)
       setMenuHidden(me?.menu_hidden || [])
+      setMenuGranted(me?.menu_granted || [])
       setMyLevel((me?.approval_level as any) || 'none')
       setMyPosition(me?.position || '')
       setMyDept(me?.department || '')
@@ -780,6 +782,8 @@ const handleLogin = async (e: React.FormEvent) => {
     setBgLoading(true)
     // 대리점 계정은 자기 거래처로 출고된 장비만 조회 (전체를 훑지 않아 빠름)
     const myDealerCode = me0?.role?.startsWith('dealer_') ? me0?.dealer_code : null
+    const salesOk = menuState(MENUS.find(m => m.key === 'sales')!, me0?.role ?? null, me0?.menu_hidden, me0?.menu_granted)
+      .match(/^(on|fixed)$/) !== null
     // 생산·매출은 차례로 (동시에 보내면 DB 시간 초과가 났던 이력 있음), 매출 분석(소량)은 같이
     const loadEqThenSales = async () => {
       await fetchAll((f, t) => {
@@ -788,11 +792,11 @@ const handleLogin = async (e: React.FormEvent) => {
         return qb.order('manufacture_date', { ascending: false, nullsFirst: false }).order('serial_number').range(f, t)
       }).then(eqData => setEquipments(eqData.map((eq: any) => ({ ...eq, model_name: getModelFromSN(eq.serial_number, eq.model_name) }))),
              (err: any) => alertLoadError(err.message))
-      if (me0?.role !== 'hq_admin') return   // 매출은 관리자만
+      if (!salesOk) return   // 매출은 관리자 + 허용된 계정만
       await fetchAll((f, t) => supabase.from('sales_records').select('*').order('sales_date', { ascending: false }).order('id').range(f, t))
         .then(setSalesRecords, (err: any) => alertLoadError(err.message))
     }
-    await Promise.all([loadEqThenSales(), me0?.role === 'hq_admin' ? reloadMktLines() : null])
+    await Promise.all([loadEqThenSales(), salesOk ? reloadMktLines() : null])
     setBgLoading(false)
   }
 
@@ -2669,9 +2673,9 @@ const handleLogin = async (e: React.FormEvent) => {
                   <span className="text-sm bg-blue-50 text-blue-700 px-4 py-1.5 rounded-lg font-bold border border-blue-100">{t("조회")}{' '}{filteredSalesRecords.length}{t("건 / 전체")}{' '}{salesRecords.length}{t("건")}</span>
                 </div>
                 <input type="file" accept=".xlsx, .xls, .csv" ref={salesFileInputRef} onChange={(e) => handleFileUpload(e, 'sales')} className="hidden" />
-                <button onClick={() => salesFileInputRef.current?.click()} disabled={uploading} className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
+                {myRole === 'hq_admin' && <button onClick={() => salesFileInputRef.current?.click()} disabled={uploading} className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
                   {uploading ? t("저장 중...") : t("💰 매출현황 업로드")}
-                </button>
+                </button>}
               </div>
 
               {/* 📅 상세 날짜 및 담당자/시장 다중 필터링 바 */}

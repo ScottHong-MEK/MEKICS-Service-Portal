@@ -1199,6 +1199,8 @@ export const en: Record<string, string> = {
   '체크 = 메뉴 보임, 체크 해제 = 숨김 / ✔ 항상 보임 / – 권한 없음 (변경 불가)': 'Checked = visible, unchecked = hidden / ✔ always visible / – no access (cannot be changed)',
   '* 표시 메뉴는 숨기면 데이터 조회도 막힙니다. 나머지는 메뉴만 숨깁니다.': 'Menus marked * also block data access when hidden. The others only hide the menu.',
   '메뉴 권한을 저장했습니다. 해당 계정은 새로고침하면 적용됩니다.': 'Menu access saved. It applies after that user refreshes the page.',
+  '매출 분석은 기본 숨김이며, 체크한 계정은 조회만 됩니다. 업로드·수정은 관리자만 가능합니다.': 'Sales Analysis is hidden by default. Checked accounts can view only; upload and editing stay with the admin.',
+  '다음 계정에 매출 조회를 엽니다. 금액과 거래처가 모두 보입니다. 계속할까요?': 'Sales data will be opened to these accounts. They will see all amounts and customers. Continue?',
   '저장 권한이 없습니다.': 'No permission to save.',
   '변경 저장': 'Save changes',
   '본사 계정': 'HQ accounts',
