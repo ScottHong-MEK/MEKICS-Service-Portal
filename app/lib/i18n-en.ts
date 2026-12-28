@@ -337,6 +337,7 @@ export const en: Record<string, string> = {
   '대리점 관리자': 'Distributor Admin',
   '대리점 엔지니어': 'Distributor Engineer',
   '품질보증그룹 (결재)': 'Quality Assurance (Approver)',
+  '품질관리팀 (QC)': 'Quality Control (QC)',
 
   // ── 서비스 이력 연계 / 품질보증그룹 결재 ─────────────────
   '🔗 연계 구분': '🔗 Linkage',
