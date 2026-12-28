@@ -121,14 +121,21 @@ export function parseProductionHistory(matrix: unknown[][]): ProductionParseResu
   type Col = { kind: 'fixed'; field: string } | { kind: 'comp'; component: string; field: keyof ProductionComponent }
   const cols: (Col | null)[] = []
   let currentComp: string | null = null
+  // 이름 없는 구성품 묶음의 칸 수 (OMEGA가 제목에만 빈 묶음 6칸을 넣고 값은 6칸 왼쪽에 채우는 경우가 있음)
+  let blankWidth = 0
+  let inBlank = false
   for (let i = 0; i < width; i++) {
     const t = norm(top[i])
     const s = norm(sub[i])
     if (t && FIXED_FIELDS[t] && !s) { cols[i] = { kind: 'fixed', field: FIXED_FIELDS[t] }; currentComp = null; continue }
-    if (t) currentComp = t                       // 새 구성품 블록 시작 (병합 셀의 첫 칸)
+    if (t) { currentComp = t; inBlank = false }  // 새 구성품 블록 시작 (병합 셀의 첫 칸)
+    else if (s === 'LOT') { currentComp = null; inBlank = true }   // 이름 없이 LOT부터 다시 시작 = 빈 묶음
+    if (inBlank) { if (SUB_FIELDS[s]) blankWidth++; cols[i] = null; continue }
     if (currentComp && SUB_FIELDS[s]) { cols[i] = { kind: 'comp', component: currentComp, field: SUB_FIELDS[s] }; continue }
     cols[i] = null
   }
+  const stockCol = cols.findIndex(c => c?.kind === 'fixed' && c.field === 'in_stock')
+  const tailStart = cols.findIndex(c => c?.kind === 'fixed' && c.field === 'dealer_code')
   const found = new Set(cols.filter(c => c?.kind === 'fixed').map(c => (c as any).field))
   for (const need of ['serial_number', 'dealer_code', 'shipment_date']) {
     if (!found.has(need)) warnings.push(`'${need}' 항목 열을 찾지 못했습니다.`)
@@ -146,9 +153,11 @@ export function parseProductionHistory(matrix: unknown[][]): ProductionParseResu
     if (!Array.isArray(row)) continue
     const fixed: Record<string, unknown> = {}
     const comps = new Map<string, Partial<ProductionComponent>>()
+    // 이 행의 출고·반품·재고 값이 빈 묶음만큼 왼쪽으로 밀렸는지: 재고유무(Y/N)의 위치로 판단
+    const shift = blankWidth > 0 && stockCol >= 0 && !norm(row[stockCol]) && /^[YN]$/i.test(norm(row[stockCol - blankWidth])) ? blankWidth : 0
     cols.forEach((c, i) => {
       if (!c) return
-      if (c.kind === 'fixed') fixed[c.field] = row[i]
+      if (c.kind === 'fixed') fixed[c.field] = row[tailStart >= 0 && i >= tailStart ? i - shift : i]
       else {
         const o = comps.get(c.component) || {}
         ;(o as any)[c.field] = val(row[i])
@@ -206,8 +215,8 @@ export function parseProductionHistory(matrix: unknown[][]): ProductionParseResu
       return_date: returned,
       in_stock: stockFlag === 'Y' ? true : stockFlag === 'N' ? false : null,
       udi,
-      // 재고유무 N = 재고 아님(출고됨, 거래처 정보 없음)
-      status: returned ? 'Returned' : stockFlag === 'Y' ? 'In Stock' : (stockFlag === 'N' || shipment) ? 'Shipped' : 'In Stock',
+      // 반품 후 다시 출고된 장비는 출고로 봄 / 재고유무 N = 재고 아님(출고됨, 거래처 정보 없음)
+      status: returned && (!shipment || returned >= shipment) ? 'Returned' : stockFlag === 'Y' ? 'In Stock' : (stockFlag === 'N' || shipment) ? 'Shipped' : 'In Stock',
     }
     equipments.push(eq)
   }

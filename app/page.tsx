@@ -23,7 +23,7 @@ import { TradeInsTab } from './components/TradeIns'
 import { SalesAnalysisTab, inSeg, isChinaExit } from './components/SalesAnalysis'
 import { PriceListTab } from './components/PriceList'
 import { ALPHA3_OPTIONS, toAlpha3 } from './lib/countries'
-import { parseProductionHistory, type ProductionParseResult } from './lib/parsers/productionHistory'
+import { parseProductionHistory, toIsoDate, type ProductionParseResult } from './lib/parsers/productionHistory'
 
 // 🔗 서비스 이력 ↔ 고객불만 / MR 연계 (둘 다 체크 안 하면 '단순건')
 type LinkFields = {
@@ -1462,7 +1462,7 @@ const handleLogin = async (e: React.FormEvent) => {
         : !canSeeSales ? supabase.rpc('first_sale_date', { p_sn: query }).then(({ data }) => ({ data: data ? { sales_date: data } : null }))
         : supabase.from('sales_records').select('*').eq('serial_number', query).order('sales_date', { ascending: true }).limit(1).maybeSingle()
     ])
-    const { data: compData } = await supabase.from('equipment_components').select('*').eq('serial_number', query)
+    const { data: compData } = await supabase.from('equipment_components').select('*').eq('serial_number', query).neq('source', 'import_error')
       .order('component').order('created_at', { ascending: false })
 
     setSearchResult({ equipment: eq, installation: installRes.data, warranty: warrantyRes.data, serviceCases: serviceRes.data || [], sales: salesRes.data, components: compData || [] })
@@ -1640,8 +1640,9 @@ const handleLogin = async (e: React.FormEvent) => {
             const lot = String((idxLot !== -1 ? row[idxLot] : row[7]) || '').trim()
             if (!lot || lot === '*' || lot === 'LOT번호') return
             
-            let rawDate = String(row[idxDate !== -1 ? idxDate : 1] || '')
-            if (rawDate.length === 8) rawDate = `${rawDate.slice(0,4)}-${rawDate.slice(4,6)}-${rawDate.slice(6,8)}`
+            // 날짜는 DB와 같은 YYYY-MM-DD 로 통일 (OMEGA의 2025.06.14 형식이 중복으로 인식되지 않던 문제 방지)
+            const dateCell = row[idxDate !== -1 ? idxDate : 1]
+            const rawDate = toIsoDate(dateCell) || String(dateCell || '')
             
             const amt = parseFloat(String(row[idxAmt !== -1 ? idxAmt : 15] || '0'))
             const country = String(row[idxCountry !== -1 ? idxCountry : 27] || '대한민국')
