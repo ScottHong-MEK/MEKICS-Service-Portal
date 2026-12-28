@@ -15,6 +15,7 @@ import { CommentThread } from './components/Comments'
 import CaseMedia from './components/CaseMedia'
 import { pickName, pickPosition } from './lib/names'
 import { APP_VERSION } from './lib/version'
+import { MENUS, menuState } from './lib/menus'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { DealersTab, DealerPicker } from './components/Dealers'
 import { TradeInsTab } from './components/TradeIns'
@@ -380,6 +381,9 @@ export default function Dashboard() {
   const [mrDoc, setMrDoc] = useState<LinkedDoc | null>(null)   // 📝 MR 웹 양식
   const isDealer = !!myRole && myRole.startsWith('dealer_')   // 대리점 계정: 서비스 / 워런티 / 다운로드만
   // 관리자(hq_admin)는 마스터 권한: 최종 승인권자와 같게
+  // 👁️ 계정별 메뉴 숨김 (관리자 설정에서 지정). 규칙은 lib/menus.ts
+  const [menuHidden, setMenuHidden] = useState<string[]>([])
+  const canMenu = (key: string) => { const m = MENUS.find(x => x.key === key); return !m || !myRole || !['none', 'off'].includes(menuState(m, myRole, menuHidden)) }
   const canSeeSales = myRole === 'hq_admin'   // 💰 매출은 관리자만 (DB 권한도 동일)
   const isQaApprover = myLevel === 'review' || myLevel === 'final' || myRole === 'hq_admin'   // 결재 권한 (관리자 설정에서 계정별 지정)
   const isFinalApprover = myLevel === 'final' || myRole === 'hq_admin'                        // 최종 승인 (그룹장 / 팀장 / 관리자)
@@ -753,6 +757,7 @@ const handleLogin = async (e: React.FormEvent) => {
       const { data: me } = await supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle()
       me0 = me
       setMyRole(me?.role ?? null)
+      setMenuHidden(me?.menu_hidden || [])
       setMyLevel((me?.approval_level as any) || 'none')
       setMyPosition(me?.position || '')
       setMyDept(me?.department || '')
@@ -1139,7 +1144,8 @@ const handleLogin = async (e: React.FormEvent) => {
     if (isDealer && ['home', 'production', 'sales', 'analysis', 'mr', 'install', 'dealers', 'tradein'].includes(activeTab)) setActiveTab('dealerhome')
     if (!isDealer && myRole && activeTab === 'dealerhome') setActiveTab('home')
     if (myRole && !canSeeSales && ['sales', 'analysis'].includes(activeTab)) setActiveTab(isDealer ? 'dealerhome' : 'home')
-  }, [isDealer, canSeeSales, activeTab, myRole])
+    else if (myRole && !canMenu(activeTab)) setActiveTab(isDealer ? 'dealerhome' : 'home')   // 숨긴 메뉴
+  }, [isDealer, canSeeSales, activeTab, myRole, menuHidden])
 
   // 🔎 서비스 목록: QA 결재 필터 + 검색어
   // 국내/해외: 서비스 건에 저장된 값 → 없으면 거래처(출고처) 구분으로
@@ -2004,19 +2010,19 @@ const handleLogin = async (e: React.FormEvent) => {
 
         <nav className="flex-1 px-4 space-y-2" onClick={() => setNavOpen(false)}>
           {!isDealer && (<button onClick={() => { setActiveTab('home'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'home' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📊 종합 대시보드")}</button>)}
-          {!isDealer && (<button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>)}
+          {!isDealer && canMenu('production') && (<button onClick={() => { setActiveTab('production'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'production' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏭 생산이력조회")}</button>)}
           {canSeeSales && (<button onClick={() => { setActiveTab('sales'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'sales' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💰 매출 분석")}</button>)}
           {isDealer && (<button onClick={() => { setActiveTab('dealerhome'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealerhome' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏠 대시보드")}</button>)}
-          {isDealer && (<button onClick={() => { setActiveTab('myequip'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'myequip' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📦 내 장비")}</button>)}
-          <button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>
-          <button onClick={() => { setActiveTab('complaints'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'complaints' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📣 고객불만")}</button>
-          {!isDealer && (<button onClick={() => { setActiveTab('mr'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'mr' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📝 MR")}</button>)}
-          {!isDealer && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
-          {!isDealer && (<button onClick={() => { setActiveTab('tradein'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'tradein' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔁 보상판매")}</button>)}
-          {!isDealer && (<button onClick={() => { setActiveTab('dealers'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealers' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏢 거래처 관리")}</button>)}
-          <button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>
-          <button onClick={() => { setActiveTab('pricelist'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'pricelist' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💲 부품 가격표")}</button>
-          <button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>
+          {isDealer && canMenu('myequip') && (<button onClick={() => { setActiveTab('myequip'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'myequip' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📦 내 장비")}</button>)}
+          {canMenu('service') && (<button onClick={() => { setActiveTab('service'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'service' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🛠️ 서비스 현황")}</button>)}
+          {canMenu('complaints') && (<button onClick={() => { setActiveTab('complaints'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'complaints' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📣 고객불만")}</button>)}
+          {!isDealer && canMenu('mr') && (<button onClick={() => { setActiveTab('mr'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'mr' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📝 MR")}</button>)}
+          {!isDealer && canMenu('install') && (<button onClick={() => { setActiveTab('install'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'install' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🧾 설치확인서")}</button>)}
+          {!isDealer && canMenu('tradein') && (<button onClick={() => { setActiveTab('tradein'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'tradein' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔁 보상판매")}</button>)}
+          {!isDealer && canMenu('dealers') && (<button onClick={() => { setActiveTab('dealers'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'dealers' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🏢 거래처 관리")}</button>)}
+          {canMenu('warranty') && (<button onClick={() => { setActiveTab('warranty'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'warranty' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("🔍 워런티 조회")}</button>)}
+          {canMenu('pricelist') && (<button onClick={() => { setActiveTab('pricelist'); setSearchResult(null); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'pricelist' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("💲 부품 가격표")}</button>)}
+          {canMenu('downloads') && (<button onClick={() => { setActiveTab('downloads'); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-bold ${activeTab === 'downloads' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>{t("📥 다운로드 센터")}</button>)}
         </nav>
 
         <div className="p-6 text-xs text-slate-500 font-medium"><p>© 2026 MEKICS.</p><p>All rights reserved.</p><p className="mt-2 text-slate-400">Made by {lang === 'en' ? 'Scott Hong (홍선우)' : '홍선우 (Scott Hong)'}</p><p className="mt-1 text-slate-600">ver {APP_VERSION}</p></div>
@@ -2781,10 +2787,10 @@ const handleLogin = async (e: React.FormEvent) => {
               reloadKey={installReload} onOpenSerial={sn => handleSearch(undefined, sn)} />
           )}
 
-          {activeTab === 'pricelist' && (
+          {activeTab === 'pricelist' && canMenu('pricelist') && (
             <PriceListTab isDealer={isDealer} canEdit={!isDealer} />
           )}
-          {activeTab === 'tradein' && !isDealer && (
+          {activeTab === 'tradein' && !isDealer && canMenu('tradein') && (
             <TradeInsTab dealers={dealers} isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames} />
           )}
           {activeTab === 'dealers' && (
