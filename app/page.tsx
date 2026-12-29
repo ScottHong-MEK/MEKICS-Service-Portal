@@ -110,11 +110,23 @@ const SHOW_REPORT_SIGN = false
 
 // ✅ 품질보증그룹 결재 상태
 const QA_STATUS: Record<string, { label: string; cls: string }> = {
-  none:     { label: '미상신',   cls: 'bg-slate-50 text-slate-500 border-slate-200' },
-  pending:  { label: '결재 대기', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  reviewed: { label: '검토 완료', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
-  approved: { label: 'QA 승인',  cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  none:     { label: '결재 전',   cls: 'bg-slate-50 text-slate-500 border-slate-200' },
+  pending:  { label: '검토 대기', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  reviewed: { label: '승인 대기', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+  approved: { label: '승인 완료', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   rejected: { label: '반려',     cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+}
+// 🚦 진행 상태: 접수 → 처리완료 → 검토 → 승인 중 어디까지 왔고, 다음에 누가 무엇을 하면 되는지
+//  done = 끝난 단계 수 (0~4), next = 다음 할 일
+const STAGES = ['접수', '처리완료', '검토', '승인'] as const
+const stageOf = (c: any): { done: number; next: string; cls: string } => {
+  const qa = c?.qa_status || 'none'
+  if (qa === 'approved') return { done: 4, next: '모두 끝남', cls: 'text-emerald-700' }
+  if (qa === 'rejected') return { done: 2, next: '접수자가 수정 후 다시 상신', cls: 'text-rose-700' }
+  if (c?.status !== 'Closed') return { done: 1, next: '처리 결과 입력', cls: 'text-slate-600' }
+  if (qa === 'reviewed') return { done: 3, next: '최종 승인 필요', cls: 'text-sky-700' }
+  if (qa === 'pending') return { done: 2, next: '검토자 확인 필요', cls: 'text-amber-700' }
+  return { done: 2, next: '결재 상신 필요', cls: 'text-slate-600' }
 }
 
 // 1. MSM 고장 원인 중분류 및 대표 처리 구분 매핑 (알파벳 순 정렬)
@@ -1356,11 +1368,11 @@ const handleLogin = async (e: React.FormEvent) => {
       const { error: subErr } = await supabase.from('service_cases').update({ qa_status: 'pending' }).eq('id', reportModalCase.id)
       if (subErr) { setQaSaving(false); return alert(`${t("결재 처리 실패")}: ${subErr.message}`) }
     } else if (decision !== 'pending' && !canActOn(st) && decision !== 'rejected') {
-      return alert(st === 'reviewed' ? t("검토 완료 — 그룹장/팀장 최종 승인 대기") : t("결재할 단계가 아닙니다."))
+      return alert(st === 'reviewed' ? t("승인 대기 — 최종 승인만 남았습니다") : t("결재할 단계가 아닙니다."))
     }
-    const msg = needSubmit ? '' : decision === 'approved' ? t("최종 승인하시겠습니까? 승인 후에는 잠기고, 레포트 '승인' 칸에 서명이 들어갑니다.")
-      : decision === 'reviewed' ? t("검토 완료 처리하시겠습니까? 레포트 '검토' 칸에 서명이 들어갑니다.")
-      : decision === 'rejected' ? t("이 서비스 이력을 반려하시겠습니까?") : t("승인을 취소하고 결재 대기로 되돌리시겠습니까?")
+    const msg = needSubmit ? '' : decision === 'approved' ? t("최종 승인하시겠습니까? 승인 후에는 수정할 수 없게 잠깁니다.")
+      : decision === 'reviewed' ? t("검토 완료 처리하시겠습니까? 상태가 '승인 대기'로 바뀝니다.")
+      : decision === 'rejected' ? t("이 서비스 이력을 반려하시겠습니까?") : t("승인을 취소하고 '검토 대기'로 되돌리시겠습니까?")
     if (msg && !confirm(msg)) return
     setQaSaving(true)
     const { data: saved, error } = await supabase.from('service_cases').update({
@@ -1435,7 +1447,7 @@ const handleLogin = async (e: React.FormEvent) => {
     const targets = allServiceCases.filter(c => selectedCaseIds.includes(c.id)
       && (decision === 'rejected' ? canActOn(c.qa_status) : canBulkSelect(c.qa_status, c.status))
       && !(decision === 'reviewed' && c.qa_status === 'reviewed'))
-    if (targets.length === 0) return alert(decision === 'rejected' ? t("반려할 결재 대기 건을 선택해 주세요.") : t("결재 대기 건을 선택해 주세요."))
+    if (targets.length === 0) return alert(decision === 'rejected' ? t("반려할 검토 대기 / 승인 대기 건을 선택해 주세요.") : t("결재할 건을 선택해 주세요."))
     const toSubmit = decision === 'rejected' ? [] : targets.filter(unsubmitted)
     let comment: string | null = null
     if (decision === 'approved' || decision === 'reviewed') {
@@ -2116,7 +2128,7 @@ const handleLogin = async (e: React.FormEvent) => {
                 <button onClick={() => goService('pending')} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-amber-300 hover:shadow transition">
                   <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-amber-500"></span>{t("QA 결재 진행 중")}</p>
                   <p className="text-3xl font-black text-slate-800 mt-2">{qaWaitingCount}<span className="text-sm font-bold text-slate-400 ml-1">{t("건")}</span></p>
-                  <p className="text-xs text-slate-500 mt-1">{t("결재 대기 + 검토 완료")}</p>
+                  <p className="text-xs text-slate-500 mt-1">{t("검토 대기 + 승인 대기")}</p>
                 </button>
                 <button onClick={() => { setActiveTab('production'); setSearchResult(null) }} className="text-left bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-teal-300 hover:shadow transition">
                   <p className="text-xs font-bold text-slate-500 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-teal-500"></span>{t("올해 생산 장비")} ({currentYear})</p>
@@ -2922,7 +2934,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     </div>
                   )}
                 </div>
-                {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")} {t("상신 전(미상신) 건도 체크하면 상신과 동시에 결재됩니다.")} {t("접수 상태(처리완료 전)인 건은 결재할 수 없습니다.")}</p>}
+                {isQaApprover && <p className="text-[11px] text-slate-500 -mt-2 mb-3">{t("단순건은 체크해서 일괄 승인하고, 고객불만·MR 연계 건은 '레포트 보기'로 내용을 확인하면서 개별 결재하는 것을 권장합니다.")} {t("'결재 전' 건도 체크하면 상신과 동시에 결재됩니다.")} {t("접수 상태(처리완료 전)인 건은 결재할 수 없습니다.")}</p>}
                 <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-[calc(100vh-300px)] min-h-[400px] overflow-y-auto">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="sticky top-0 bg-slate-100 text-slate-700 shadow-sm z-10">
@@ -2961,6 +2973,7 @@ const handleLogin = async (e: React.FormEvent) => {
                             </td>
                             <td className="p-4">
                               <span className={`px-2.5 py-1 rounded text-xs font-bold border ${QA_STATUS[sc.qa_status || 'none'].cls}`}>{t(QA_STATUS[sc.qa_status || 'none'].label)}</span>
+                              {!isDealer && sc.qa_status !== 'approved' && <div className={`mt-1.5 text-[11px] font-medium ${stageOf(sc).cls}`}>→ {t(stageOf(sc).next)}</div>}
                             </td>
                             <td className="p-4 text-xs text-slate-500">
                               <div className="font-bold text-slate-700">{whoName(sc.updated_by || sc.created_by)}</div>
@@ -3519,16 +3532,34 @@ const handleLogin = async (e: React.FormEvent) => {
                 <span className="bg-slate-100 text-slate-700 text-xs px-2.5 py-1 rounded font-mono font-bold whitespace-nowrap">{REPORT_FORM_NO[lang]}</span>
                 <button onClick={closeReport} className="ml-auto flex items-center gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-bold whitespace-nowrap">{t("닫기")} <span className="text-base leading-none">✕</span></button>
               </div>
+              {/* 🚦 진행 단계 (화면에만 표시, 인쇄 안 됨) */}
+              {!isDealer && (() => {
+                const st = stageOf(reportModalCase); const back = reportModalCase.qa_status === 'rejected'
+                return (
+                  <div className="print:hidden flex flex-wrap items-center gap-x-4 gap-y-2 my-3">
+                    <ol className="flex items-center text-xs font-bold">
+                      {STAGES.map((l, i) => (
+                        <li key={l} className="flex items-center">
+                          {i > 0 && <span className={`w-6 h-0.5 mx-1.5 ${i < st.done ? 'bg-emerald-500' : 'bg-slate-200'}`}></span>}
+                          <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] mr-1.5 ${i < st.done ? 'bg-emerald-500 text-white' : i === st.done ? (back ? 'bg-rose-500 text-white' : 'bg-amber-400 text-slate-900') : 'bg-slate-200 text-slate-500'}`}>{i < st.done ? '✓' : back && i === st.done ? '!' : i + 1}</span>
+                          <span className={i < st.done ? 'text-emerald-700' : i === st.done ? 'text-slate-900' : 'text-slate-400'}>{t(l)}</span>
+                        </li>
+                      ))}
+                    </ol>
+                    <span className={`text-xs font-bold ${st.cls}`}>{st.done === 4 ? '' : `${t("다음")}: `}{t(st.next)}</span>
+                  </div>
+                )
+              })()}
               <div className="flex items-center gap-3">
                 {/* ✅ 결재 버튼 (권한 있는 계정만) */}
                 {isQaApprover && (reportModalCase.qa_status === 'approved' ? (
                   isFinalApprover && <button disabled={qaSaving} onClick={() => handleQaDecision('pending')} className="bg-white border border-slate-300 hover:bg-slate-100 font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("승인 취소 (재검토)")}</button>
                 ) : (
                   <>
-                    <button disabled={qaSaving || !canActOn(reportModalCase.qa_status)} title={!canActOn(reportModalCase.qa_status) ? t("결재 대기 상태에서만 반려할 수 있습니다.") : ''} onClick={() => handleQaDecision('rejected')} className="bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("반려")}</button>
+                    <button disabled={qaSaving || !canActOn(reportModalCase.qa_status)} title={!canActOn(reportModalCase.qa_status) ? t("검토 대기 / 승인 대기 상태에서만 반려할 수 있습니다.") : ''} onClick={() => handleQaDecision('rejected')} className="bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("반려")}</button>
                     {isFinalApprover
                       ? <button disabled={qaSaving} onClick={() => handleQaDecision('approved')} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("✅ 결재 승인")}</button>
-                      : <button disabled={qaSaving || reportModalCase.qa_status === 'reviewed'} title={reportModalCase.qa_status === 'reviewed' ? t("검토 완료 — 그룹장/팀장 최종 승인 대기") : ''} onClick={() => handleQaDecision('reviewed')} className="bg-sky-600 hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("☑️ 검토 완료")}</button>}
+                      : <button disabled={qaSaving || reportModalCase.qa_status === 'reviewed'} title={reportModalCase.qa_status === 'reviewed' ? t("승인 대기 — 최종 승인만 남았습니다") : ''} onClick={() => handleQaDecision('reviewed')} className="bg-sky-600 hover:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-2 rounded-lg text-xs whitespace-nowrap">{t("☑️ 검토 완료")}</button>}
                   </>
                 ))}
                 <span className={`px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap ${QA_STATUS[reportModalCase.qa_status || 'none'].cls}`}>{t(QA_STATUS[reportModalCase.qa_status || 'none'].label)}</span>
@@ -3609,7 +3640,7 @@ const handleLogin = async (e: React.FormEvent) => {
                         : <button disabled={qaSaving} onClick={() => handleQaDecision('reviewed')} className="bg-sky-600 hover:bg-sky-700 text-white font-bold px-6 py-2 rounded-lg text-xs shadow">{t("☑️ 검토 완료")}</button>}
                     </>
                   ) : (
-                    <span className="text-xs text-slate-500">{reportModalCase.qa_status === 'reviewed' ? t("검토 완료 — 그룹장/팀장 최종 승인 대기") : t("결재할 단계가 아닙니다.")}</span>
+                    <span className="text-xs text-slate-500">{reportModalCase.qa_status === 'reviewed' ? t("승인 대기 — 최종 승인만 남았습니다") : t("결재할 단계가 아닙니다.")}</span>
                   )}
                 </div>
               </div>

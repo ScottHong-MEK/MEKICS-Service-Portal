@@ -156,7 +156,7 @@ export default function MyPage() {
           {/* 결재 서명 */}
           <div className="border-t border-slate-100 pt-4 space-y-3">
             <h3 className="font-bold text-slate-800">{t('✍️ 결재 서명')}</h3>
-            <p className="text-xs text-slate-500">{t('결재(작성/검토/승인) 시 서비스 레포트 결재란에 자동으로 들어갑니다. 서명이 없으면 이름이 들어갑니다.')}</p>
+            <p className="text-xs text-slate-500">{t('MR에 서명할 때 자동으로 들어갑니다. 서명이 없으면 이름이 들어갑니다.')}</p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <p className="text-xs font-bold text-slate-600 mb-1">{t('현재 서명')}</p>
