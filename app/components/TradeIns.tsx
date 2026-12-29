@@ -11,6 +11,7 @@ import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
 import { DealerPicker } from './Dealers'
+import { HospitalPicker } from './HospitalPicker'
 
 const BUCKET = 'trade-in-photos'
 const MAX_FILE_MB = 20
@@ -218,7 +219,7 @@ function TradeInEditor({ initial, policies, dealers, isAdmin, myUserId, userName
             </div>
             <div>
               <label className={label}>{t('병원명')} <Req /></label>
-              <input value={f.hospital_name} onChange={e => setF({ hospital_name: e.target.value })} className={input} />
+              <HospitalPicker value={{ id: null, name: f.hospital_name }} dealers={dealers} allowUnknown onChange={v => setF({ hospital_name: v.name })} className={input} />
             </div>
             <div>
               <label className={label}>{t('납품일')}</label>

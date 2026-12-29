@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useLang } from '../lib/i18n'
+import { HospitalPicker } from './HospitalPicker'
 
 const BUCKET = 'install-certs'
 const MAX_FILE_MB = 20
@@ -78,9 +79,9 @@ const fmtSize = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `
 // ------------------------------------------------------------------
 // 등록 / 수정
 // ------------------------------------------------------------------
-export function InstallEditorModal({ initial, defaultSn, dealers, myName, isAdmin, myUserId, userNames = {}, onClose, onSaved }: {
+export function InstallEditorModal({ initial, defaultSn, dealers, myName, isAdmin, isDealer, myUserId, userNames = {}, onClose, onSaved }: {
   initial?: Installation | null; defaultSn?: string; dealers: Record<string, string>; myName?: string
-  isAdmin?: boolean; myUserId?: string | null; userNames?: Record<string, string>
+  isAdmin?: boolean; isDealer?: boolean; myUserId?: string | null; userNames?: Record<string, string>
   onClose: () => void; onSaved: () => void
 }) {
   const { t } = useLang()
@@ -295,7 +296,9 @@ export function InstallEditorModal({ initial, defaultSn, dealers, myName, isAdmi
         <div className={sec}>
           <p className="font-black text-slate-700 text-xs">* {t('병원 정보')}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label className={label}>{t('병원명')}</label><input value={form.hospital_name} onChange={e => setF({ hospital_name: e.target.value })} className={input} /></div>
+            <div><label className={label}>{t('병원명')}</label>{isDealer
+              ? <input value={form.hospital_name} onChange={e => setF({ hospital_name: e.target.value })} className={input} />
+              : <HospitalPicker value={{ id: null, name: form.hospital_name }} dealers={dealers} onChange={v => setF({ hospital_name: v.name })} className={input} />}</div>
             <div><label className={label}>{t('설치 부서')}</label><input value={extra.department} onChange={e => setX({ department: e.target.value })} className={input} /></div>
             <div className="sm:col-span-2"><label className={label}>{t('주소')}</label><input value={form.location} onChange={e => setF({ location: e.target.value })} className={input} /></div>
             <div><label className={label}>{t('전화번호')}</label><input value={extra.phone} onChange={e => setX({ phone: e.target.value })} className={input} /></div>

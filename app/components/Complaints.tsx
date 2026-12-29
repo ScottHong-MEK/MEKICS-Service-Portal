@@ -14,6 +14,7 @@ import { useLang } from '../lib/i18n'
 import { CommentThread } from './Comments'
 import { notifyDoc } from '../lib/notify'
 import { HANDLED_MODELS } from './Dealers'
+import { HospitalPicker } from './HospitalPicker'
 import { isTempMrNo } from './MrForm'
 import type { DocFile, LinkedDoc } from './LinkedDocs'
 
@@ -202,7 +203,9 @@ export function ComplaintEditorModal({ initial, isDealer, dealers, dealerCountri
           )}
           <div>
             <label className="block font-bold text-slate-700 mb-1">{t('병원 (선택)')}</label>
-            <input value={form.hospital} onChange={e => setForm({ ...form, hospital: e.target.value })} className={input} />
+            {isDealer
+              ? <input value={form.hospital} onChange={e => setForm({ ...form, hospital: e.target.value })} className={input} />
+              : <HospitalPicker value={{ id: null, name: form.hospital }} dealers={dealers} onChange={v => setForm(p => ({ ...p, hospital: v.name }))} className={input} />}
           </div>
           <div>
             <label className="block font-bold text-slate-700 mb-1">{t('작성자')}</label>

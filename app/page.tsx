@@ -19,6 +19,9 @@ import { MENUS, menuState } from './lib/menus'
 import { ExplodedView } from './components/ExplodedView'
 import { InstallationsTab, InstallEditorModal, WarrantyBadge, warrantyOf, BASIS_LABEL, type Installation } from './components/Installations'
 import { DealersTab, DealerPicker } from './components/Dealers'
+import { HospitalPicker, HospitalEquipments, loadHospitals, ensureDealerHospital } from './components/HospitalPicker'
+import { HospitalsPanel } from './components/Hospitals'
+import { isHospitalDealer, UNKNOWN_HOSPITAL } from './lib/hospitals'
 import { TradeInsTab } from './components/TradeIns'
 import { SalesAnalysisTab, inSeg, isChinaExit } from './components/SalesAnalysis'
 import { PriceListTab } from './components/PriceList'
@@ -79,7 +82,7 @@ const linkMissingRef = (l: LinkFields) => (l.link_complaint && !l.complaint_ref.
 
 // 📝 수정 이력에 보여줄 항목 이름
 const FIELD_LABELS: Record<string, string> = {
-  serial_number: '시리얼 번호', hospital_name: '병원명', dealer_code: '대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
+  serial_number: '시리얼 번호', hospital_name: '병원명', hospital_dept: '부서', dealer_code: '대리점', contact_person: '담당자', contact_phone: '연락처', email: '이메일',
   symptom: '증상', problem_description: '접수 내용', priority: '우선순위', remark: '비고', status: '상태',
   classification: '워런티 구분', cause_code: '대표증상원인', action_code: '대표처리구분',
   cause_analysis: '원인 분석', repair_info: '수리 결과', repair_period: '수리 기간', repair_cost: '수리비',
@@ -360,12 +363,14 @@ export default function Dashboard() {
 
   const [showNewServiceModal, setShowNewServiceModal] = useState(false)
   const [newServiceSn, setNewServiceSn] = useState('')
+  const [findByHospital, setFindByHospital] = useState(false)   // 🏥 신규 접수: 병원으로 장비 찾기
+  const [dealersView, setDealersView] = useState<'dealers' | 'hospitals'>('dealers')
   const [autoFetchedInfo, setAutoFetchedInfo] = useState<{
     hospital_name: string; product_model: string; isWarrantyIn: boolean; sales_date?: string; shipment_date?: string; dealer_code?: string | null; warranty_end?: string; warranty_basis?: 'install' | 'shipment' | 'serial' | 'manufacture'; warranty_unknown?: boolean
   }>({ hospital_name: '', product_model: '', isWarrantyIn: true })
 
   const [serviceForm, setServiceForm] = useState({
-    hospital_name: '', contact_person: '', contact_phone: '', email: '',
+    hospital_name: '', hospital_id: null as string | null, hospital_dept: '', hospital_manual: false, contact_person: '', contact_phone: '', email: '',
     symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
     cause_code: 'X', action_code: 'PC00', remark: '', region: '' as '' | 'domestic' | 'overseas', dealer_code: '',
     country_code: '', mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '',
@@ -847,7 +852,10 @@ const handleLogin = async (e: React.FormEvent) => {
     setUploading(false)
   }
 
+  // 시리얼을 빨리 입력할 때 늦게 온 이전 조회 결과가 화면을 덮지 않도록 순번 확인
+  const fetchSeq = useRef(0)
   const handleAutoFetchServiceInfo = async (sn: string) => {
+    const seq = ++fetchSeq.current
     setNewServiceSn(sn)
     if (!sn.trim()) return
 
@@ -858,7 +866,23 @@ const handleLogin = async (e: React.FormEvent) => {
 
     const { data: inst } = await supabase.from('installations').select('*').eq('serial_number', cleanSn).order('install_date', { ascending: false, nullsFirst: false }).limit(1).maybeSingle()
 
-    const hospital = inst?.hospital_name || ''   // 병원명은 설치확인서 기준 (매출 거래처는 대리점이라 제외)
+    // 병원: 설치확인서 → 이 장비의 최근 서비스 이력 → 병원으로 직접 출고된 장비 (본사 계정은 병원 목록에 연결)
+    let hospital = inst?.hospital_name || ''
+    let hospitalId: string | null = null
+    if (!isDealer) {
+      if (hospital) {
+        const same = (await loadHospitals().catch(() => [])).filter(h => h.is_active && h.name === hospital)
+        hospitalId = same.length === 1 ? same[0].id : null
+      } else {
+        const { data: last } = await supabase.rpc('last_hospital_of', { p_sn: cleanSn })
+        if (last?.[0]) { hospital = last[0].name; hospitalId = last[0].id }
+        else if (eq?.dealer_code && isHospitalDealer(eq.dealer_code, dealers[eq.dealer_code] || '')) {
+          const h = await ensureDealerHospital(eq.dealer_code, dealers[eq.dealer_code], dealerCountries[eq.dealer_code]).catch(() => null)
+          if (h) { hospital = h.name; hospitalId = h.id }
+        }
+      }
+    }
+    if (seq !== fetchSeq.current) return
     const model = getModelFromSN(cleanSn, eq?.model_name)
 
     // 보증: 설치확인서 설치일 → 출고일(없으면 매출일) → 제조일, 기본 2년
@@ -873,7 +897,10 @@ const handleLogin = async (e: React.FormEvent) => {
 
     const dealerRegion = eq?.dealer_code ? dealerRegions[eq.dealer_code] : ''
     setServiceForm(prev => ({
-      ...prev, hospital_name: copiedFrom ? (hospital || prev.hospital_name) : hospital, classification: isWarrantyIn ? 'warranty in' : 'warranty out',
+      ...prev,
+      // 직접 고른 병원은 유지, 복사 접수는 조회된 병원이 없으면 원본 병원 유지
+      ...(prev.hospital_manual || (copiedFrom && !hospital) ? {} : { hospital_name: hospital, hospital_id: hospitalId }),
+      classification: isWarrantyIn ? 'warranty in' : 'warranty out',
       dealer_code: eq?.dealer_code || (copiedFrom ? prev.dealer_code : ''),
       country_code: (eq?.dealer_code && dealerCountries[eq.dealer_code]) || prev.country_code,
       region: dealerRegion === 'domestic' || dealerRegion === 'overseas' ? dealerRegion : prev.region
@@ -889,6 +916,7 @@ const handleLogin = async (e: React.FormEvent) => {
       if (!isDealer && !serviceForm.dealer_code) miss.push(t("처리 대리점"))
       if (!isDealer && !serviceForm.country_code) miss.push(t("국가코드"))
       if (!String(serviceForm.hospital_name || '').trim()) miss.push(t("병원명"))
+      else if (!isDealer && !serviceForm.hospital_id && serviceForm.hospital_name !== UNKNOWN_HOSPITAL) miss.push(t("병원명 (목록에서 선택)"))
       if (!String(serviceForm.symptom || '').trim()) miss.push(t("주요 고장 증상"))
       if (!String(serviceForm.problem_description || '').trim()) miss.push(t("접수 내용"))
       if (!isDealer && (serviceForm.mek_category === 'vigilance' || serviceForm.mek_category === 'complaint') && !String(serviceForm.medical_opinion || '').trim()) miss.push(t("환자 상태에 대한 의료진 의견"))
@@ -923,7 +951,9 @@ const handleLogin = async (e: React.FormEvent) => {
     const { data: created, error } = await supabase.from('service_cases').insert([{
       case_number: caseNo,
       serial_number: newServiceSn.trim().toUpperCase(),
-      hospital_name: serviceForm.hospital_name,
+      hospital_name: serviceForm.hospital_name.trim(),
+      ...(isDealer ? {} : { hospital_id: serviceForm.hospital_id }),
+      hospital_dept: serviceForm.hospital_dept.trim() || null,
       contact_person: serviceForm.contact_person,
       contact_phone: serviceForm.contact_phone,
       email: serviceForm.email,
@@ -980,7 +1010,7 @@ const handleLogin = async (e: React.FormEvent) => {
       setNewMediaLinks('')
       setCopiedFrom(null)
       setServiceForm({
-        hospital_name: '', contact_person: '', contact_phone: '', email: '',
+        hospital_name: '', hospital_id: null, hospital_dept: '', hospital_manual: false, contact_person: '', contact_phone: '', email: '',
         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',
         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true
       })
@@ -996,7 +1026,7 @@ const handleLogin = async (e: React.FormEvent) => {
     const { data: linkRows } = await supabase.from('service_case_links').select('doc_id').eq('case_id', c.id)
     const closed = c.status === 'Closed' && !!String(c.repair_info || '').trim()
     setServiceForm({
-      hospital_name: c.hospital_name || '', contact_person: c.contact_person || '', contact_phone: c.contact_phone || '', email: c.email || '',
+      hospital_name: c.hospital_name || '', hospital_id: c.hospital_id || null, hospital_dept: c.hospital_dept || '', hospital_manual: false, contact_person: c.contact_person || '', contact_phone: c.contact_phone || '', email: c.email || '',
       symptom: c.symptom || '', problem_description: c.problem_description || '', priority: c.priority || 'Medium', classification: c.classification || 'warranty in',
       cause_code: c.cause_code || 'X', action_code: c.action_code || 'PC00', remark: c.remark || '',
       region: c.region === 'domestic' || c.region === 'overseas' ? c.region : '', dealer_code: c.dealer_code || '',
@@ -1048,7 +1078,7 @@ const handleLogin = async (e: React.FormEvent) => {
     if (!confirm((submit ? t("수리 완료로 저장하고 품질보증그룹에 결재를 상신하시겠습니까?") : t("변경된 내용을 저장하시겠습니까?")) + changes)) return
     const patch: any = {
       ...(snChanged ? { serial_number: newSn, product_model: getModelFromSN(newSn) } : {}),
-      hospital_name: ef.hospital_name, contact_person: ef.contact_person, contact_phone: ef.contact_phone, email: ef.email,
+      hospital_name: ef.hospital_name, ...(isDealer ? {} : { hospital_id: ef.hospital_id || null }), hospital_dept: String(ef.hospital_dept || '').trim() || null, contact_person: ef.contact_person, contact_phone: ef.contact_phone, email: ef.email,
       symptom: ef.symptom, issue_description: ef.symptom, problem_description: ef.problem_description, remark: ef.remark,
       reviewer: ef.reviewer, classification: ef.classification, cause_code: ef.cause_code, action_code: ef.action_code,
       cause_analysis: ef.cause_analysis, repair_info: ef.repair_info, resolution_note: ef.repair_info,
@@ -1191,7 +1221,7 @@ const handleLogin = async (e: React.FormEvent) => {
   // ⚠️ 저장되지 않은 변경 확인
   const changedEfKeys = Object.keys(ef).filter(k => String(ef[k] ?? '') !== String(efOrig[k] ?? ''))
   const isDirty = editMode && changedEfKeys.length > 0
-  const changeList = () => changedEfKeys.map(k => `- ${t(FIELD_LABELS[k] || k)}`).join('\n')
+  const changeList = () => changedEfKeys.map(k => `- ${t(k === 'hospital_id' ? '병원 목록 연결' : FIELD_LABELS[k] || k)}`).join('\n')
   // 나가기 전 확인: 변경 내용이 있으면 물어봄
   const confirmLeave = (msg?: string) => !isDirty || confirm(`${msg || t("저장되지 않은 변경 내용이 있습니다.")}\n\n${changeList()}\n\n${t("저장하지 않고 나가시겠습니까?")}`)
   const closeReport = () => {
@@ -1283,7 +1313,7 @@ const handleLogin = async (e: React.FormEvent) => {
     setEditMode(false)
     const efInit = {
       serial_number: sc.serial_number || '',
-      hospital_name: sc.hospital_name || '', contact_person: sc.contact_person || '', contact_phone: sc.contact_phone || '', email: sc.email || '',
+      hospital_name: sc.hospital_name || '', hospital_id: sc.hospital_id || null, hospital_dept: sc.hospital_dept || '', contact_person: sc.contact_person || '', contact_phone: sc.contact_phone || '', email: sc.email || '',
       symptom: sc.symptom || sc.issue_description || '', problem_description: sc.problem_description || '', remark: sc.remark || '',
       reviewer: sc.reviewer || myName, classification: sc.classification || 'warranty in', cause_code: sc.cause_code || 'X', action_code: sc.action_code || 'PC00',
       cause_analysis: sc.cause_analysis || '', repair_info: sc.repair_info || '', repair_period: sc.repair_period || '',
@@ -1854,6 +1884,7 @@ const handleLogin = async (e: React.FormEvent) => {
         '국내/해외': regionOf(c) === 'domestic' ? '국내' : regionOf(c) === 'overseas' ? '해외' : '-',
         '대리점': (() => { const dc = c.dealer_code || eqBySn.get(c.serial_number)?.dealer_code; return dc ? (dealers[dc] || dc) : '-' })(),
         '병원명': c.hospital_name || '-', 
+        '부서': c.hospital_dept || '',
         '담당자': c.contact_person || '-',
         '모델명': c.product_model || eqBySn.get(c.serial_number)?.model_name || '-',
         '대표증상원인': causeLabel,
@@ -2806,7 +2837,16 @@ const handleLogin = async (e: React.FormEvent) => {
             <TradeInsTab dealers={dealers} isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames} />
           )}
           {activeTab === 'dealers' && (
-            <DealersTab isAdmin={myRole === 'hq_admin'} onChanged={reloadDealers} />
+            <div className="space-y-4">
+              <div className="flex gap-2">
+                {([['dealers', "🏢 거래처"], ['hospitals', "🏥 병원 목록"]] as const).map(([k, l]) => (
+                  <button key={k} onClick={() => setDealersView(k)} className={`px-5 py-2.5 rounded-xl border text-sm font-bold transition ${dealersView === k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>{t(l)}</button>
+                ))}
+              </div>
+              {dealersView === 'dealers'
+                ? <DealersTab isAdmin={myRole === 'hq_admin'} onChanged={reloadDealers} />
+                : <HospitalsPanel isAdmin={myRole === 'hq_admin'} dealers={dealers} onChanged={loadServiceData} />}
+            </div>
           )}
 
           {activeTab === 'dealerhome' && isDealer && (
@@ -2831,7 +2871,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     <span className="text-sm bg-rose-50 text-rose-700 px-4 py-1.5 rounded-lg font-bold border border-rose-100">{t("총")}{' '}{allServiceCases.length}{t("건")}</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <button onClick={() => { if (copiedFrom) { setCopiedFrom(null); setNewLinkIds([]); setServiceForm({         hospital_name: '', contact_person: '', contact_phone: '', email: '',         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true       }) } setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
+                    <button onClick={() => { if (copiedFrom) { setCopiedFrom(null); setNewLinkIds([]); setServiceForm({         hospital_name: '', hospital_id: null, hospital_dept: '', hospital_manual: false, contact_person: '', contact_phone: '', email: '',         symptom: '', problem_description: '', priority: 'Medium', classification: 'warranty in',         cause_code: 'X', action_code: 'PC00', remark: '', region: '', dealer_code: '', country_code: '', mek_category: 'service', mek_doc_no: '', customer_request: '', medical_opinion: '', received_date: '', quote_date: '', withResult: false, cause_analysis: '', repair_info: '', repair_period: '', processing_date: '', repair_cost: '', inspector: '', submitQa: true       }) } setNewServiceSn(''); setAutoFetchedInfo({ hospital_name: '', product_model: '', isWarrantyIn: true }); setShowNewServiceModal(true); }} className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-5 py-2.5 rounded-lg transition shadow-sm flex items-center gap-2">
                       
                       {t("🛠️ 신규 서비스 접수")}
                     </button>
@@ -3171,6 +3211,24 @@ const handleLogin = async (e: React.FormEvent) => {
               <p className="text-xs text-slate-500"><span className="text-rose-500">*</span> {t("표시는 필수 입력 항목입니다.")}</p>
               <div className="bg-blue-50/50 p-5 rounded-2xl border border-blue-100 space-y-3">
                 <label className="block font-black text-blue-900">{t("1. 장비 시리얼 번호 (Serial No.) 입력")} <span className="text-rose-500">*</span></label>
+                {!isDealer && (
+                  <div className="space-y-3">
+                    <div className="flex gap-2">
+                      {([[false, "시리얼로 찾기"], [true, "🏥 병원으로 찾기"]] as const).map(([v, l]) => (
+                        <button key={l} type="button" onClick={() => setFindByHospital(v)}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition ${findByHospital === v ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>{t(l)}</button>
+                      ))}
+                    </div>
+                    {findByHospital && (
+                      <div className="space-y-3 bg-white rounded-xl border border-blue-200 p-3">
+                        <HospitalPicker value={{ id: serviceForm.hospital_id, name: serviceForm.hospital_name }} dealers={dealers} countryCode={serviceForm.country_code}
+                          onChange={v => setServiceForm(prev => ({ ...prev, hospital_id: v.id, hospital_name: v.name, hospital_manual: !!v.name }))}
+                          className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold focus:border-blue-500 outline-none" />
+                        {serviceForm.hospital_id && <HospitalEquipments hospitalId={serviceForm.hospital_id} selected={newServiceSn.trim().toUpperCase()} onPick={handleAutoFetchServiceInfo} />}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <input 
                   type="text" 
                   required
@@ -3290,7 +3348,15 @@ const handleLogin = async (e: React.FormEvent) => {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">{t("병원명")} <span className="text-rose-500">*</span></label>
-                  <input type="text" value={serviceForm.hospital_name} onChange={e => setServiceForm({...serviceForm, hospital_name: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
+                  {isDealer
+                    ? <input type="text" value={serviceForm.hospital_name} onChange={e => setServiceForm({...serviceForm, hospital_name: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold" />
+                    : <HospitalPicker value={{ id: serviceForm.hospital_id, name: serviceForm.hospital_name }} dealers={dealers} countryCode={serviceForm.country_code} allowUnknown
+                        onChange={v => setServiceForm(prev => ({ ...prev, hospital_id: v.id, hospital_name: v.name, hospital_manual: !!v.name }))}
+                        className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5 font-bold focus:border-blue-500 outline-none" />}
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t("부서")}</label>
+                  <input type="text" placeholder={t("예: 방사선과, 수술실")} value={serviceForm.hospital_dept} onChange={e => setServiceForm({...serviceForm, hospital_dept: e.target.value})} className="w-full border-2 border-slate-200 rounded-xl px-4 py-2.5" />
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">{t("담당자")}</label>
@@ -3624,7 +3690,7 @@ const handleLogin = async (e: React.FormEvent) => {
                     </tr>
                     <tr className="border-b border-slate-900">
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Name of Hospital", "병원명")}</td>
-                      <td className="p-2 font-bold border-r border-slate-900">{editMode ? <input type="text" value={ef.hospital_name} onChange={e => setEf({ ...ef, hospital_name: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.hospital_name || '-')}</td>
+                      <td className="p-2 font-bold border-r border-slate-900">{editMode ? <div className="space-y-1">{isDealer ? <input type="text" value={ef.hospital_name} onChange={e => setEf({ ...ef, hospital_name: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : <HospitalPicker value={{ id: ef.hospital_id || null, name: ef.hospital_name || '' }} dealers={dealers} countryCode={ef.country_code} allowUnknown onChange={v => setEf((p: any) => ({ ...p, hospital_id: v.id, hospital_name: v.name }))} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" />}<input type="text" value={ef.hospital_dept || ''} placeholder={R("Department", "부서")} onChange={e => setEf({ ...ef, hospital_dept: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-blue-300" /></div> : `${reportModalCase.hospital_name || '-'}${reportModalCase.hospital_dept ? ` (${reportModalCase.hospital_dept})` : ''}`}</td>
                       <td className="bg-slate-100 font-bold p-2 border-r border-slate-900">{R("Contact phone", "연락처")}</td>
                       <td className="p-2 font-mono">{editMode ? <input type="text" value={ef.contact_phone} onChange={e => setEf({ ...ef, contact_phone: e.target.value })} className="w-full border border-blue-300 bg-blue-50/60 rounded px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300" /> : (reportModalCase.contact_phone || '-')}</td>
                     </tr>
@@ -3984,7 +4050,7 @@ const handleLogin = async (e: React.FormEvent) => {
       )}
       {installEditor && (
         <InstallEditorModal initial={installEditor.initial} defaultSn={installEditor.sn} dealers={dealers} myName={myName}
-          isAdmin={myRole === 'hq_admin'} myUserId={session?.user?.id} userNames={userNames}
+          isAdmin={myRole === 'hq_admin'} isDealer={isDealer} myUserId={session?.user?.id} userNames={userNames}
           onClose={() => setInstallEditor(null)}
           onSaved={() => { const sn = installEditor.initial?.serial_number || installEditor.sn; setInstallEditor(null); setInstallReload(k => k + 1); if (sn && searchResult) handleSearch(undefined, sn) }} />
       )}
